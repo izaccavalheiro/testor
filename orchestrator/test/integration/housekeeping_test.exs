@@ -348,6 +348,47 @@ defmodule Testor.Integration.HousekeepingTest do
       assert %{"scanning" => false} = Maintenance.state()
     end
 
+    test "on its own it deletes the idle project snapshots, not while something runs" do
+      wait_until(fn -> Maintenance.state()["scanning"] == false end, 60_000)
+      idle = Path.join(Config.workspaces(), "auto-idle")
+      write(Path.join(idle, "node_modules/x.js"), "x", @old)
+      File.touch!(idle, @old)
+      used = Path.join(Config.workspaces(), "auto-used")
+      write(Path.join(used, "a.txt"))
+      done = fn -> match?(%{"cleaning" => false, "lastClean" => %{"auto" => true}}, Maintenance.state()) end
+
+      # Off: nothing happens. (:auto sends :auto_try to itself: the second state comes after.)
+      config(%{"maintenance" => %{"autoCleanHours" => 0}})
+      send(Maintenance, :auto)
+      Maintenance.state()
+      assert %{"cleaning" => false} = Maintenance.state()
+      assert File.exists?(idle)
+
+      # Not while a run is running: it tries again later.
+      {_port, pid} = sleeper()
+      running = record(%{"pid" => pid, "project" => "auto-busy"})
+      config(%{})
+      send(Maintenance, :auto)
+      Maintenance.state()
+      assert %{"cleaning" => false} = Maintenance.state()
+      assert File.exists?(idle)
+      Store.cancel(running)
+      wait_until(fn -> Store.get(running)["status"] != "running" end)
+
+      send(Maintenance, :auto_try)
+      wait_until(done, 60_000)
+      cleaned = Enum.map(Maintenance.state()["lastClean"]["targets"], & &1["id"])
+      assert "snapshot:auto-idle" in cleaned
+      refute "snapshot:auto-used" in cleaned
+      refute File.exists?(idle)
+      assert File.exists?(used)
+
+      # Nothing idle left: nothing is deleted.
+      wait_until(fn -> Maintenance.state()["scanning"] == false end, 60_000)
+      send(Maintenance, :auto_try)
+      wait_until(fn -> done.() and Maintenance.state()["lastClean"]["targets"] == [] end, 60_000)
+    end
+
     test "a target that cannot be deleted is reported", %{tmp_dir: root} do
       dir = Path.join(root, "locked")
       write(Path.join(dir, "f.txt"))

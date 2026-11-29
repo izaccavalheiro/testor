@@ -141,7 +141,7 @@ and the dashboard leaves it out.
 | ------ | ------------------------------ | ---------------------------------------------------------------- |
 | full   | 3 s, while a dashboard is open | light, plus GPU engines and memory, volumes, battery, top processes, each run's process tree |
 | light  | 15 s, otherwise                | CPU (total and per core), memory, disk and network throughput     |
-| static | at start, then hourly          | OS, machine, CPU model, memory modules, GPUs, physical disks      |
+| static | at start, hourly, when asked  | OS, machine, CPU model, memory modules, GPUs, physical disks      |
 
 A full sample costs around half a second of one core, so it is taken only while someone looks.
 The last 360 points feed the sparklines.
@@ -166,7 +166,7 @@ run is never touched. Override the defaults in `<home>\config.json` (any key may
   "artifacts": { "maxAgeDays": 7, "maxTotalMB": 2048, "maxRunMB": 256 },
   "runs": { "maxRuns": 500, "maxAgeDays": 30 },
   "cleanupIntervalMinutes": 30,
-  "maintenance": { "enabled": false, "tempMinAgeDays": 7, "snapshotIdleDays": 14 } }
+  "maintenance": { "enabled": false, "tempMinAgeDays": 7, "snapshotIdleDays": 3, "autoCleanHours": 24 } }
 ```
 
 ## Artifacts

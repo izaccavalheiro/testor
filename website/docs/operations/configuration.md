@@ -47,7 +47,7 @@ again at each cleanup, and by `run.ps1` at each run.
   "screenshots": { "maxAgeDays": 7, "maxTotalMB": 1024 },
   "artifacts": { "maxAgeDays": 7, "maxTotalMB": 2048, "maxRunMB": 256 },
   "cleanupIntervalMinutes": 30,
-  "maintenance": { "enabled": false, "tempMinAgeDays": 7, "snapshotIdleDays": 14 }
+  "maintenance": { "enabled": false, "tempMinAgeDays": 7, "snapshotIdleDays": 3, "autoCleanHours": 24 }
 }
 ```
 
@@ -61,7 +61,8 @@ again at each cleanup, and by `run.ps1` at each run.
 | `cleanupIntervalMinutes` | 30 | how often the janitor runs |
 | `maintenance.enabled` | `false` | whether the Maintenance page may delete targets (it always measures) |
 | `maintenance.tempMinAgeDays` | 7 | temporary files younger than this are left alone |
-| `maintenance.snapshotIdleDays` | 14 | a project snapshot is suggested for deletion after this long without a run |
+| `maintenance.snapshotIdleDays` | 3 | a project snapshot is suggested for deletion after this long without a run |
+| `maintenance.autoCleanHours` | 24 | every so many hours testor deletes the suggested project snapshots on its own, while nothing runs (0: never) |
 
 ### `execution` (jobs)
 

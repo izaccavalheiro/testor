@@ -6,9 +6,9 @@ description: Every run kept and searchable, and the latest result of each projec
 
 # History and the board
 
-## Latest by task
+## Latest by task (the Latest tab)
 
-The **Latest by task** board has one tile per project and task type (`my-app · test`,
+The **Latest by task** board (the runs page's **Latest** tab) has one tile per project and task type (`my-app · test`,
 `my-app · lint`, ...) with its latest status and the statuses of the runs before it. It
 answers "is everything green?" at a glance, and shows a flaky task as a mixed row.
 

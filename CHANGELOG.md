@@ -22,9 +22,28 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 - **Standby agents** (`"standby": true` in agent.json): an overflow agent that takes a job once
   it has waited `execution.standbySeconds` (5) or at once when an overloaded agent passed it on,
   so a main machine runs everything until it is overloaded or busy.
+- **Daily cleanup of what testing leaves, on by default.** testor deletes the project
+  snapshots no run used for `maintenance.snapshotIdleDays` (now 3, was 14) every
+  `maintenance.autoCleanHours` (24; 0 turns it off), while nothing runs, whether or not
+  `maintenance.enabled` is set; the Maintenance page says so and marks that cleaning
+  "on its own". Agents do the same with their job workspaces: `cleanup` in agent.json
+  (`everyHours` 24, `idleDays` 3; `false` keeps them).
+
+### Changed
+
+- **The runs page is in tabs**: Overview (running now, the last day, each machine's load, a
+  word when jobs wait), Queue, Latest, History and Storage, each with its address
+  (`#/runs/history`). Only the tab on screen is drawn and the queue is fetched only while it
+  shows; a browser tab hidden for a minute lets go of the live stream, so testor samples its
+  machines lightly. The device strip is half its height, with every value kept.
 
 ### Fixed
 
+- **An agent's machine on macOS showed no memory, GPU or disk most of the time.** testor keeps
+  nodes in memory and an agent sent its machine's details hourly, so after every restart
+  they were missing for up to an hour: testor now asks for them in its answer. device.ps1 on
+  macOS also reports the physical disks, disk read and write rates, and the GPU's load and
+  memory (ioreg), and the strip shows a Mac's disk throughput where it has no busy share.
 - **A deploy on Windows could fail and leave testor stopped** ("access denied" on
   `beam.smp.dll`): the installer deleted the old release while its VM was still ending. It now
   also stops any process run from the release's files and tries the delete again for 30 s.

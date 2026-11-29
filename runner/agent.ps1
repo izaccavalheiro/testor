@@ -154,6 +154,18 @@ $upload = $settings.upload -eq $true
 # An overflow agent: it takes a job once it has waited execution.standbySeconds, or at once when
 # an overloaded agent passed it on (docs/jobs.md, "Overloaded machines").
 $standby = $settings.standby -eq $true
+# Workspaces of <home>/workspaces no job used for cleanup.idleDays (3) go every
+# cleanup.everyHours (24), while no job runs: the next job writes its snapshot, or clones the
+# repository, again. "cleanup": false keeps them.
+$cleanup = $null
+if ($settings.cleanup -ne $false) {
+  $given = if ($settings.cleanup -is [Collections.IDictionary]) { $settings.cleanup } else { @{} }
+  $cleanup = @{
+    everyHours = [double]$(if ($given.everyHours -gt 0) { $given.everyHours } else { 24 })
+    idleDays   = [double]$(if ($given.idleDays -ge 0 -and $null -ne $given.idleDays) { $given.idleDays } else { 3 })
+  }
+}
+$nextCleanup = [DateTime]::UtcNow
 
 # The agent's own key (ECDSA P-256), made on its first start: testor pins its public half to
 # this agent at the first lease, and checks the attestation of each run sent with it.
@@ -622,6 +634,26 @@ function Clear-Cas {
     Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
+# Workspaces unused for cleanup.idleDays, once every cleanup.everyHours (see $cleanup). A job's
+# workspace is marked used when it starts (Invoke-Job); only workspaces a job makes again go: a
+# project's snapshot or clone in <home>/workspaces, not a workspace of its own nor an unknown one.
+function Clear-Workspaces {
+  if (-not $cleanup -or [DateTime]::UtcNow -lt $script:nextCleanup) { return }
+  $script:nextCleanup = [DateTime]::UtcNow.AddHours($cleanup.everyHours)
+  $root = Join-Path $home_ "workspaces"
+  if (-not (Test-Path -LiteralPath $root)) { return }
+  $old = [DateTime]::UtcNow.AddDays(-$cleanup.idleDays)
+  foreach ($dir in @(Get-ChildItem -LiteralPath $root -Directory)) {
+    $project = $projects[($dir.Name -split "@")[0]]
+    if (-not $project -or $project.workspace -or -not ($project.snapshots -eq $true -or $project.repository)) { continue }
+    if ($dir.LastWriteTimeUtc -ge $old) { continue }
+    try {
+      Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+      Log "cleanup: removed workspace $($dir.Name), unused since $($dir.LastWriteTimeUtc.ToString('yyyy-MM-dd'))"
+    } catch { Log "cleanup: could not remove $($dir.FullName): $($_.Exception.Message)" }
+  }
+}
+
 # The command's state paths from testor, for the branch (else the default branch's).
 function Restore-State($job, $plan, [string]$runDir, [string]$branch) {
   $query = if ($branch) { "?branch=$([Uri]::EscapeDataString($branch))" } else { "" }
@@ -807,6 +839,10 @@ if ((Test-Path -LiteralPath $isolatedRoot) -and -not $JobFile) {
 
 function Invoke-Job($job) {
   $plan = Resolve-Job $job
+  # Used now: Clear-Workspaces goes by the folder's time.
+  if ($plan.workspace -and (Test-Path -LiteralPath $plan.workspace)) {
+    try { (Get-Item -LiteralPath $plan.workspace).LastWriteTimeUtc = [DateTime]::UtcNow } catch { }
+  }
   if (-not $plan.error) {
     $secrets = Resolve-Secrets $job
     if ($secrets.error) { $plan = @{ error = $secrets.error } }
@@ -1169,6 +1205,7 @@ if ($slots -gt 1) {
       exit 0
     }
     if ($children.Count -ge $slots) { Start-Sleep -Milliseconds 500; continue }
+    if (-not $children.Count) { Clear-Workspaces }
     try {
       $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); standby = $standby; wait = $(if ($children.Count) { 2 } else { $Wait }); key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = $slots; busy = $children.Count }
     } catch { Log "testor did not answer: $($_.Exception.Message)"; Start-Sleep -Seconds 5; continue }
@@ -1191,6 +1228,7 @@ if ($slots -gt 1) {
   }
 }
 do {
+  Clear-Workspaces
   try {
     $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); standby = $standby; wait = $Wait; key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = 1; busy = 0 }
     if ($job) { Invoke-Job $job }
