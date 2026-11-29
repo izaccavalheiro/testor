@@ -7,6 +7,8 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+## 0.18.0 - 2026-11-29
+
 ### Added
 
 - **Overloaded machines pass their jobs on** (`execution.overload` in config.json: `cpu`,
