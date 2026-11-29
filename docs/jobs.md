@@ -28,7 +28,8 @@ agent on the runner ◀───────────────────
 - **Labels.** A job may ask for labels (`windows`, `gpu`); an agent takes it only when it has
   all of them.
 - **A git ref.** A job may name a branch, tag or commit; an agent whose project has
-  `"git": true` checks it out (fetch, then a detached checkout) before running.
+  `"git": true` checks it out (fetch, then a detached checkout) before running. A branch is
+  taken as its remote has it (`origin` first), not as the workspace's local branch of that name.
 - **Cancel.** `POST /api/v1/jobs/:id/cancel` cancels a queued job at once; a running one is
   cancelled the usual way (the run ends its own process tree) and the agent hears it at its
   next heartbeat.

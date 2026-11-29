@@ -123,6 +123,18 @@ function Test-Terminating { try { [TestorSignals]::Terminating } catch { $false 
 function Log([string]$message) { "[$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))] agent: $message" }
 function Expand([string]$path) { if ($path -like "~*") { Join-Path $HOME $path.Substring(1).TrimStart("/", "\") } else { $path } }
 
+# The commit a job's ref names, once fetched: a branch as its remote has it (origin first), since
+# a clone's local branch of that name stays where the clone left it; else the ref itself (a tag,
+# a commit, origin/main). $null when it names nothing.
+function Resolve-Ref([string]$workspace, [string]$ref) {
+  $remotes = @(git -C $workspace remote 2>$null) | Sort-Object { $_ -ne "origin" }, { $_ }
+  foreach ($name in @($remotes | ForEach-Object { "refs/remotes/$_/$ref" }) + $ref) {
+    $commit = "$(git -C $workspace rev-parse --verify --quiet "$name^{commit}" 2>$null)".Trim()
+    if (-not $LASTEXITCODE -and $commit) { return $commit }
+  }
+  $null
+}
+
 $settings = Get-Content -Raw -LiteralPath $Config | ConvertFrom-Json -AsHashtable
 $base = "$($settings.server)".TrimEnd("/")
 $token = if ($env:TESTOR_AGENT_TOKEN) { $env:TESTOR_AGENT_TOKEN }
@@ -826,9 +838,10 @@ function Invoke-Job($job) {
   if ($job.ref) {
     # The ref matched testor's pattern (no leading dash); -- ends git's options anyway.
     git -C $plan.workspace fetch --quiet --all --tags
+    $commit = Resolve-Ref $plan.workspace $job.ref
     # An isolated job checks its ref out in its own worktree, below.
-    if ($plan.isolate -ne "worktree") { git -C $plan.workspace checkout --quiet --detach $job.ref -- }
-    if ($LASTEXITCODE) {
+    if ($commit -and $plan.isolate -ne "worktree") { git -C $plan.workspace checkout --quiet --detach $commit -- }
+    if (-not $commit -or $LASTEXITCODE) {
       $null = Call "/agent/jobs/$($job.id)/finish" @{ error = "git checkout $($job.ref) failed" }
       return
     }
@@ -840,7 +853,7 @@ function Invoke-Job($job) {
     $null = New-Item -ItemType Directory -Force $isolatedRoot
     $made = try {
       if ($plan.isolate -eq "worktree") {
-        git -C $plan.workspace worktree add --quiet --detach $runDir $(if ($job.ref) { $job.ref } else { "HEAD" })
+        git -C $plan.workspace worktree add --quiet --detach $runDir $(if ($job.ref) { $commit } else { "HEAD" })
         -not $LASTEXITCODE
       } else {
         Copy-Item -Recurse -Force -LiteralPath $plan.workspace -Destination $runDir

@@ -539,6 +539,36 @@ try {
       -not (Test-Path -LiteralPath (Join-Path $workspaceDir "leftover.txt")) -and $leftovers -eq 0) "($($isoLogs -join ' | '); left: $leftovers)"
   }
 
+  # Refs: a job's branch is checked out as its remote has it, not as the clone's local branch of
+  # that name was left (a clone's main never moves on its own).
+  $git = @("-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid")
+  $upstream = Join-Path $work "ref-upstream.git"
+  git init --quiet --bare -b main $upstream
+  $seed = Join-Path $work "ref-seed"
+  git clone --quiet $upstream $seed 2>$null
+  git -C $seed @git commit --quiet --allow-empty -m first
+  git -C $seed push --quiet origin HEAD:main 2>$null
+  $refClone = Join-Path $work "ref-clone"
+  git clone --quiet $upstream $refClone 2>$null
+  git -C $seed @git commit --quiet --allow-empty -m second
+  git -C $seed push --quiet origin HEAD:main 2>$null
+  $newest = "$(git -C $seed rev-parse HEAD)".Trim()
+  $refConfig = Join-Path $work "agent-ref.json"
+  @{ server = $base; home = $testorHome; labels = @("smoke")
+     projects = @{ "ref-demo" = @{ workspace = $refClone; git = $true; commands = @{ head = "'head=' + (git rev-parse HEAD)" } } } } |
+    ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $refConfig
+  $refJob = Invoke-RestMethod -Method Post -Headers $basic -ContentType "application/json" "$base/api/v1/jobs" `
+    -Body (@{ project = "ref-demo"; kind = "head"; labels = @("smoke"); ref = "main" } | ConvertTo-Json)
+  pwsh -NoProfile -File $agentScript -Config $refConfig -Once -Wait 5 | Out-Null
+  $deadline = (Get-Date).AddSeconds(15)
+  do {
+    $refDone = Get-Job $refJob.id
+    $refLog = if ($refDone.runId) { try { "$(Invoke-RestMethod -Headers $basic "$base/api/v1/runs/$($refDone.runId)/log")" } catch { "" } }
+    if ($refLog -notmatch "head=") { Start-Sleep -Milliseconds 300 }
+  } until ($refLog -match "head=" -or (Get-Date) -gt $deadline)
+  Check "refs: a job's branch is checked out as its remote has it, not the clone's stale local branch" (
+    $refDone.status -eq "passed" -and $refLog -match "head=$newest") "(want $newest; $($refDone.status): $refLog)"
+
   # Release gates: a job's run records the commit it checked out; the gate passes on it from
   # the run's signed result.
   $config = Get-Content -Raw -LiteralPath $configFile | ConvertFrom-Json -AsHashtable
