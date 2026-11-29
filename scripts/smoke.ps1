@@ -645,6 +645,17 @@ try {
     if ($farCancelledRun.status -ne "cancelled") { Start-Sleep -Milliseconds 300 }
   } until ($farCancelledRun.status -eq "cancelled" -or (Get-Date) -gt $deadline)
   Check "remote: cancelling reaches the other machine" ($farRunning.Count -eq 1 -and $farEnded -and $farCancelled.status -eq "cancelled" -and $farCancelledRun.status -eq "cancelled") "($($farCancelled | ConvertTo-Json -Compress); run $($farCancelledRun.status))"
+
+  # Nodes: the other machine's device stats (runner/device.ps1, sysinfo.ps1 on Windows) reach
+  # testor, which lists it beside its own. A first sample has no rates (CPU among them) yet; a
+  # -Once report is a full one: processes, volumes, network adapters.
+  pwsh -NoProfile -File (Join-Path $repo "runner/device.ps1") -Config $farConfig -Once 2>&1 | Out-Null
+  $nodes = @((Invoke-RestMethod -Headers $basic "$base/api/v1/nodes").data)
+  $farNode = Invoke-RestMethod -Headers $basic "$base/api/v1/nodes/far-agent"
+  Check "nodes: an agent's machine reports its device stats, listed beside testor's own" (
+    $nodes[0].local -and ($nodes | Where-Object name -eq "far-agent").online -and $farNode.static.os.name -and
+    $farNode.sample.memory.available -gt 0 -and @($farNode.sample.top).Count -gt 0 -and @($farNode.sample.network)[0].name -and
+    @($farNode.history).Count -eq 1) "($(@($nodes.name) -join ','); $($farNode | ConvertTo-Json -Depth 6 -Compress))"
   Remove-Item Env:TESTOR_AGENT_TOKEN
 } finally {
   Set-Location $repo

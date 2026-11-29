@@ -146,6 +146,13 @@ and the dashboard leaves it out.
 A full sample costs around half a second of one core, so it is taken only while someone looks.
 The last 360 points feed the sparklines.
 
+Agents on other machines report theirs the same way (`runner/device.ps1`: `sysinfo.ps1`'s
+functions on Windows, a PowerShell port of `Device.Unix` on Linux and macOS) to
+`PUT /api/v1/agent/device`. `Testor.Nodes` keeps each node's static facts, latest sample and 360
+points in memory, by agent user, answers each report with the next interval (full every 3 s
+while the dashboard is watched, light every 15 s), and publishes `node_device` and
+`node_static`.
+
 ## Retention
 
 The janitor runs at start, every `cleanupIntervalMinutes` and on demand. It keeps the newest

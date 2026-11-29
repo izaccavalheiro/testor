@@ -299,6 +299,20 @@ defmodule Testor.Integration.RunsTest do
     assert %{"structuredContent" => %{"projects" => [_ | _]}} = tool("list_projects", %{})
     assert %{"structuredContent" => %{"static" => _}} = tool("get_device", %{})
 
+    # An agent's machine, by its node name.
+    Testor.Nodes.reset()
+    Testor.Nodes.report("mcp-node", %{"static" => %{"host" => "box"}, "sample" => %{"at" => "t", "cpu" => 1}})
+
+    assert %{"structuredContent" => %{"node" => "mcp-node", "sample" => %{"cpu" => 1}, "online" => true}} =
+             tool("get_device", %{"node" => "mcp-node"})
+
+    assert %{"structuredContent" => %{"nodes" => [%{"name" => "mcp-node", "online" => true}]}} =
+             tool("get_device", %{"node" => ""})
+
+    assert %{"isError" => true} = tool("get_device", %{"node" => "nowhere"})
+    assert %{"isError" => true} = tool("get_device", %{"node" => 5})
+    Testor.Nodes.reset()
+
     assert %{"structuredContent" => %{"runs" => [%{"id" => ^id}]}} =
              tool("list_runs", %{"project" => "mcp-tools", "kind" => "test", "query" => "", "limit" => 5})
 

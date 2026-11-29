@@ -1,6 +1,6 @@
 defmodule Testor.Views do
   @moduledoc "The JSON documents the API and the SSE snapshots send."
-  alias Testor.{Auth, Config, Device, Files, RunTracker, Sessions, Stats, Store}
+  alias Testor.{Auth, Config, Device, Files, Nodes, RunTracker, Sessions, Stats, Store}
 
   @log_snapshot 262_144
 
@@ -42,6 +42,8 @@ defmodule Testor.Views do
       "sessions" => Sessions.list(),
       "stats" => Stats.get(),
       "device" => Device.snapshot(),
+      # The agents' machines (Testor.Nodes), by name.
+      "nodes" => Nodes.snapshot(),
       "config" => Config.retention(),
       # How long file links last (Testor.Auth.Links): the dashboard renews them before then.
       "linkTtl" => link_ttl(Auth.settings()),

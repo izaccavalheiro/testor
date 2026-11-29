@@ -9,7 +9,7 @@ defmodule Testor.Web.ApiV1 do
   """
   use Plug.Router
   import Testor.Web.Reply
-  alias Testor.{Auth, Device, Janitor, Jobs, Maintenance, Query, Remote, Sessions, Stats, Views}
+  alias Testor.{Auth, Device, Janitor, Jobs, Maintenance, Nodes, Query, Remote, Sessions, Stats, Views}
   alias Testor.Web.{Actions, OpenAPI, SSE}
 
   plug(:match)
@@ -295,6 +295,29 @@ defmodule Testor.Web.ApiV1 do
     json(conn, 200, Device.snapshot())
   end
 
+  # The machines runs happen on: testor's own (`local`) and those agents report from.
+  get "/nodes" do
+    local = Device.snapshot()
+
+    here = %{
+      "name" => Views.host(),
+      "local" => true,
+      "static" => local["static"],
+      "sample" => local["sample"],
+      "online" => true
+    }
+
+    json(conn, 200, %{"data" => [here | Enum.map(Nodes.list(), &Map.put(&1, "local", false))]})
+  end
+
+  get "/nodes/:name" do
+    cond do
+      name == Views.host() -> json(conn, 200, Map.put(Device.snapshot(), "local", true))
+      node = Nodes.get(name) -> json(conn, 200, Map.put(node, "local", false))
+      true -> error(conn, 404, "not_found", "no such node")
+    end
+  end
+
   get "/screenshots" do
     json(conn, 200, %{"data" => Testor.Access.filter(Views.screenshots_all(), conn.assigns.principal)})
   end
@@ -517,6 +540,16 @@ defmodule Testor.Web.ApiV1 do
         {:ok, job} -> json(conn, 200, job)
         :none -> send_resp(conn, 204, "")
       end
+    else
+      {:error, conn} -> conn
+    end
+  end
+
+  # The agent's machine: its device stats (runner/device.ps1); the answer says how to sample next.
+  put "/agent/device" do
+    with {:ok, agent} <- signed_in(conn),
+         {:ok, params, conn} <- body_params(conn, 1_048_576) do
+      json(conn, 200, Nodes.report(agent, params))
     else
       {:error, conn} -> conn
     end

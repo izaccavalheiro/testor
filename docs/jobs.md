@@ -92,8 +92,9 @@ An agent on testor's own machine writes its runs straight into testor's home. An
 
 ## Agents on other machines
 
-Give the agent a home of its own (a folder holding `run.ps1`: download it with `agent.ps1`
-from a release, checking them against `SHA256SUMS`) and `"upload": true`:
+Give the agent a home of its own (a folder holding `run.ps1`: download it with `agent.ps1` and
+`device.ps1`, and on Windows `sysinfo.ps1`, from a release, checking them against `SHA256SUMS`)
+and `"upload": true`:
 
 ```json
 { "server": "https://testor.example.com", "tokenFile": "agent.token", "upload": true,
@@ -112,6 +113,22 @@ reaches the agent at its next heartbeat; the agent asks `run.ps1` to end it.
 
 The agent only connects out (HTTPS to testor): the machine needs no inbound port, so it can sit
 behind NAT, in another network or in a cloud.
+
+### Nodes: the agents' machines
+
+testor's dashboard shows each agent's machine as a **node** beside its own: the same device
+stats (OS, machine, CPU, memory, GPU, disks, network, battery, the busiest processes) on the
+Device page, picked by node, and a strip of tiles per node on the runs page. Every run names
+the node it ran on (its agent, or testor's own machine), in the history (which filters by it),
+on its card while it runs, with its process tree's CPU and memory, and on its page.
+
+An agent with `"upload": true` starts `device.ps1` beside it (in the release, next to
+`agent.ps1`; on Windows it also needs `sysinfo.ps1`, from the same release, in the same
+folder). It reports to `PUT /api/v1/agent/device` as the agent's user, every 3 s with full
+samples while someone watches the dashboard and every 15 s otherwise, and ends with the agent.
+`"device": false` in `agent.json` turns it off. A node silent for two minutes shows as offline;
+one silent for a day is dropped, and testor forgets them all when it restarts until they report
+again. `GET /api/v1/nodes` lists them; MCP's `get_device` takes a `node`.
 
 Each run it sends is also **signed by the agent** with a key of its own, which testor pins to
 the agent's user at its first lease: give every agent a user of its own (see

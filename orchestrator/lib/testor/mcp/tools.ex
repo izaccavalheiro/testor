@@ -4,7 +4,7 @@ defmodule Testor.MCP.Tools do
   its scopes allow, and `call/4` checks again. Results carry the data twice, as the protocol
   suggests: as JSON text (`content`) for any client and as `structuredContent`.
   """
-  alias Testor.{Access, Device, Query, Sessions, Stats, Store, Views}
+  alias Testor.{Access, Device, Nodes, Query, Sessions, Stats, Store, Views}
   alias Testor.Web.{Actions, Reply}
 
   @id %{"type" => "string", "description" => "the run's id, e.g. 20261124-142233-a1b2c3"}
@@ -290,8 +290,14 @@ defmodule Testor.MCP.Tools do
       "title" => "Runner device stats",
       "description" =>
         "The runner machine: OS, CPU, memory, GPUs, disks, and the latest load sample (CPU, memory, " <>
-          "disk and network throughput).",
-      "inputSchema" => %{"type" => "object", "properties" => %{}},
+          "disk and network throughput). `node` names an agent's machine instead (an agent user, as " <>
+          "a run's `remote` names it); `nodes` lists them.",
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "node" => %{"type" => "string", "description" => "An agent's machine; testor's own when omitted"}
+        }
+      },
       "scope" => "read"
     },
     %{
@@ -650,8 +656,23 @@ defmodule Testor.MCP.Tools do
     end
   end
 
-  defp run(_args, "get_device", _base, _principal) do
-    {:ok, Device.snapshot() |> Map.take(["static", "sample"])}
+  defp run(args, "get_device", _base, _principal) do
+    nodes = Enum.map(Nodes.list(), &Map.take(&1, ["name", "online", "seenAt"]))
+
+    case args["node"] do
+      name when name in [nil, ""] ->
+        {:ok, Device.snapshot() |> Map.take(["static", "sample"]) |> Map.put("nodes", nodes)}
+
+      name ->
+        case is_binary(name) && Nodes.get(name) do
+          %{} = node ->
+            {:ok, node |> Map.take(["static", "sample", "online", "seenAt"]) |> Map.put("node", name)}
+
+          _ ->
+            {:error,
+             "no node named #{inspect(name)} has reported (nodes: #{Enum.map_join(nodes, ", ", & &1["name"])})"}
+        end
+    end
   end
 
   defp run(args, "cancel_run", _base, _principal) do

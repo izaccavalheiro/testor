@@ -201,6 +201,9 @@ function Get-Sample([bool]$full, [int[]]$runPids) {
   $out
 }
 
+# Dot-sourced (runner/device.ps1, on an agent's machine), it only defines the functions above.
+if ($MyInvocation.InvocationName -eq ".") { return }
+
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   $words = $line.Trim() -split "\s+"
   $watch = [Diagnostics.Stopwatch]::StartNew()

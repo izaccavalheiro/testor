@@ -1006,6 +1006,8 @@ function Invoke-Job($job) {
       $env:TESTOR_MASK = $maskBefore
     }
     Log "$($job.id) running $($job.project) $($job.kind)$(if ($passes.Count -gt 1 -or $pass.label -ne 'all') { " ($($pass.label))" }) (pid $($process.Id))"
+    # For device.ps1: this job's run, whose process tree it reports beside the machine's stats.
+    try { $null = New-Item -ItemType Directory -Force (Join-Path $home_ "active"); Set-Content -NoNewline -LiteralPath (Join-Path (Join-Path $home_ "active") $job.id) -Value $process.Id } catch { }
 
     $restart = $null
     $state = @{ runId = $null; sent = [long]0; marks = [long]0; record = $null }
@@ -1102,7 +1104,7 @@ function Invoke-Job($job) {
     if ($exitCode -and $job.failFast) { break }
     $index++
   }
-  Remove-Item "$out.jwt", "$out.changed", "$out.order" -ErrorAction SilentlyContinue
+  Remove-Item "$out.jwt", "$out.changed", "$out.order", (Join-Path (Join-Path $home_ "active") $job.id) -ErrorAction SilentlyContinue
   if ($plan.state.Count -and -not $lost) { Save-State $job $plan $runDir $branch }
   if ($plan.isolate) {
     foreach ($path in $plan.preserve) {
@@ -1135,6 +1137,14 @@ if ($JobFile) {
 }
 
 Clear-Cas
+# On a machine other than testor's, its device stats go to testor too (device.ps1), in a process
+# of its own that ends with this one; "device": false turns it off.
+$deviceScript = Join-Path $PSScriptRoot "device.ps1"
+if ($upload -and $settings.device -ne $false -and -not $Once -and (Test-Path -LiteralPath $deviceScript)) {
+  Remove-Item -LiteralPath (Join-Path $home_ "active") -Recurse -Force -ErrorAction SilentlyContinue
+  $reporter = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList "-NoProfile", "-NonInteractive", "-File", $deviceScript, "-Config", (Resolve-Path $Config).Path, "-Parent", $PID
+  Log "reporting this machine's device stats (pid $($reporter.Id))"
+}
 # Slots: jobs at once, each in a process of its own (an exclusive one alone), capped by the CPUs
 # and memory this agent may use (a slot per CPU and per GB).
 $limitsNow = Get-Limits
