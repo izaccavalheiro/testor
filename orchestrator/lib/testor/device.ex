@@ -5,7 +5,8 @@ defmodule Testor.Device do
   line per command, so sampling does not start a PowerShell each time.
 
   While someone watches the dashboard it takes a full sample (with GPU, volumes, battery, the
-  top processes and each running run's process tree) every #{3} s; otherwise a light one (CPU,
+  top processes and each running run's process tree) every #{3} s (#{10} s while the CPU is at
+  the overload limit, so the sampling leaves the tests their CPU); otherwise a light one (CPU,
   memory, disk and network) every #{15} s, which keeps the history going at little cost to
   the tests. The last #{360} points of the history feed the dashboard's sparklines.
 
@@ -17,6 +18,9 @@ defmodule Testor.Device do
   alias Testor.Device.Unix
 
   @watched_ms 3_000
+  # A full sample costs a busy machine a good part of a core: while its CPU is at the overload
+  # limit (execution.overload.cpu, else 90%), the dashboard gets one every 10 s instead.
+  @busy_watched_ms 10_000
   @idle_ms 15_000
   @static_ms 3_600_000
   @timeout_ms 60_000
@@ -102,7 +106,14 @@ defmodule Testor.Device do
     if state.timer, do: Process.cancel_timer(state.timer)
     watched = Events.subscribers("global") > 0
     # Rates need two samples: the second comes right after the first.
-    interval = if(length(state.history) < 2, do: 1_000, else: if(watched, do: @watched_ms, else: @idle_ms))
+    interval =
+      cond do
+        length(state.history) < 2 -> 1_000
+        watched and busy?(state.history) -> @busy_watched_ms
+        watched -> @watched_ms
+        true -> @idle_ms
+      end
+
     timer = Process.send_after(self(), :tick, interval)
 
     pids = for run <- Store.all(), run["status"] == "running", is_integer(run["pid"]), do: run["pid"]
@@ -173,6 +184,19 @@ defmodule Testor.Device do
   end
 
   def terminate(_, _), do: :ok
+
+  # The last point's CPU at the overload limit (history is newest first).
+  defp busy?([%{"cpu" => cpu} | _]) when is_number(cpu) do
+    limit =
+      case Testor.Load.settings() do
+        %{"cpu" => c} when is_number(c) and c > 0 -> c
+        _ -> 90
+      end
+
+    cpu >= limit
+  end
+
+  defp busy?(_), do: false
 
   defp accept(state, %{"type" => "static"} = static) do
     Events.broadcast("global", "device_static", static)

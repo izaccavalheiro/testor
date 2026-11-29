@@ -459,7 +459,11 @@ defmodule Testor.Jobs do
     backend = if Testor.Jobs.Postgres.enabled?(), do: Testor.Jobs.Postgres, else: Testor.Jobs.FileStore
     if :ets.whereis(@warm) == :undefined, do: :ets.new(@warm, [:named_table, :public])
     Process.send_after(self(), :sweep, @sweep_ms)
-    {:ok, {backend, backend.init()}}
+    state = backend.init()
+    # How long each agent took for each task: which agent finishes a job first (Testor.Speed).
+    {history, _, _, state} = backend.transaction(state, {:all, nil}, &{Map.values(&1), []})
+    Testor.Speed.init(history)
+    {:ok, {backend, state}}
   end
 
   @impl true
@@ -520,6 +524,7 @@ defmodule Testor.Jobs do
         |> Enum.reject(&warm_elsewhere?(&1, who, now))
         |> Enum.reject(&(over and hold?(&1, who, now, load)))
         |> Enum.reject(&(opts.standby and not standby_may_take?(&1)))
+        |> Enum.reject(&slower_here?(&1, agent, who, jobs))
         |> Enum.min_by(&order/1, fn -> nil end)
 
       case candidate do
@@ -637,6 +642,7 @@ defmodule Testor.Jobs do
 
   def handle_call(:reset, _from, {backend, state}) do
     :ets.delete_all_objects(@warm)
+    Testor.Speed.reset()
     {:reply, :ok, {backend, backend.clear(state)}}
   end
 
@@ -766,8 +772,10 @@ defmodule Testor.Jobs do
     {reply, before, changed, state} = backend.transaction(state, scope, fun)
 
     for job <- changed do
-      if job["status"] in @over and get_in(before, [job["id"], "status"]) not in @over,
-        do: Testor.Tracing.job_ended(job)
+      if job["status"] in @over and get_in(before, [job["id"], "status"]) not in @over do
+        Testor.Tracing.job_ended(job)
+        Testor.Speed.record(job)
+      end
 
       Testor.Events.broadcast("global", "job", job)
     end
@@ -871,6 +879,67 @@ defmodule Testor.Jobs do
     end
   end
 
+  # Another agent able to take the job would finish it sooner (Testor.Speed): idle, or done
+  # with what it runs before this agent would be; the job waits for it, maxHoldSeconds at most.
+  defp slower_here?(job, agent, who, jobs) do
+    s = Testor.Speed.settings()
+    {:ok, created, _} = DateTime.from_iso8601(job["createdAt"])
+
+    with true <- s["enabled"] == true,
+         true <- DateTime.diff(DateTime.utc_now(), created, :millisecond) < s["maxHoldSeconds"] * 1000,
+         mine when is_integer(mine) <- Testor.Speed.estimate(job["project"], job["kind"], agent),
+         {other, finish} <- Testor.Speed.faster(mine, finishes(job, who, jobs), s["margin"]) do
+      :ets.insert(@warm, {{:faster, job["id"]}, other, finish, agent, mine})
+      true
+    else
+      _ ->
+        :ets.delete(@warm, {:faster, job["id"]})
+        false
+    end
+  end
+
+  # When each other agent able to take the job (seen in the last minute, its labels and
+  # projects, not overloaded) would be done with it: its estimate, after what it runs now.
+  defp finishes(job, who, jobs) do
+    now = System.monotonic_time(:millisecond)
+    now_s = System.os_time(:second)
+
+    for {{:agent, other}, at, labels, _slots, _busy} <- :ets.tab2list(@warm),
+        other != who and now_s - at <= 60,
+        Enum.all?(job["labels"], &(&1 in labels)),
+        not match?([{_, true, _}], :ets.lookup(@warm, {:load, other})),
+        takes_project?(other, job["project"]),
+        user = agent_user(other),
+        est = Testor.Speed.estimate(job["project"], job["kind"], user),
+        is_integer(est),
+        wait = wait_ms(other, user, jobs, now),
+        is_integer(wait) do
+      %{"agent" => user, "finishMs" => wait + est}
+    end
+  end
+
+  defp takes_project?(who, project) do
+    case :ets.lookup(@warm, {:projects, who}) do
+      [{_, projects}] when is_list(projects) -> project in projects
+      _ -> true
+    end
+  end
+
+  # 0 while it polls; while it runs jobs, what is left of the first to end; nil when unknown.
+  defp wait_ms(who, user, jobs, now) do
+    case :ets.lookup(@warm, {:seen, who}) do
+      [{_, seen, _}] when now - seen < 5_000 ->
+        0
+
+      _ ->
+        active = for {_, %{"status" => s, "agent" => ^user} = j} <- jobs, s in @active, do: j
+        Testor.Speed.remaining_ms(active, user)
+    end
+  end
+
+  # An agent's user: a lease names it <agent>/<host>.
+  defp agent_user(who), do: who |> String.split("/") |> hd()
+
   @doc """
   What the queue looks like now (the dashboard's Queue): the jobs not over (queued, leased,
   running; why a queued one waits) and the agents seen in the last minute, with their load.
@@ -898,21 +967,37 @@ defmodule Testor.Jobs do
         }
       end
 
-    %{"jobs" => Enum.map(jobs, &why/1), "agents" => Enum.sort_by(agents, & &1["name"])}
+    %{
+      "jobs" => Enum.map(jobs, &why/1),
+      "agents" => Enum.sort_by(agents, & &1["name"]),
+      "estimates" => Testor.Speed.estimates()
+    }
   end
 
   defp why(%{"status" => "queued", "id" => id} = job) do
     reason =
-      case {:ets.lookup(@warm, {:held, id}), :ets.lookup(@warm, {:offload, id})} do
-        {_, [{_, from, _}]} -> "passed on by #{from}, which is overloaded"
-        {[{_, from, _}], _} -> "every agent able to run it is overloaded (#{from} too)"
-        _ -> nil
+      case {:ets.lookup(@warm, {:held, id}), :ets.lookup(@warm, {:offload, id}),
+            :ets.lookup(@warm, {:faster, id})} do
+        {_, [{_, from, _}], _} ->
+          "passed on by #{from}, which is overloaded"
+
+        {[{_, from, _}], _, _} ->
+          "every agent able to run it is overloaded (#{from} too)"
+
+        {_, _, [{_, other, finish, slow, mine}]} ->
+          "held for #{other}, done in about #{about(finish)} there against #{about(mine)} on #{slow}"
+
+        _ ->
+          nil
       end
 
     if reason, do: Map.put(job, "waiting", reason), else: job
   end
 
   defp why(job), do: job
+
+  defp about(ms) when ms < 120_000, do: "#{max(round(ms / 1000), 1)} s"
+  defp about(ms), do: "#{Float.round(ms / 60_000, 1)} min"
 
   # A standby agent's job: one passed on by an overloaded agent, or one nobody took in time.
   defp standby_may_take?(job) do
@@ -926,6 +1011,7 @@ defmodule Testor.Jobs do
 
   defp offloaded(job, who) do
     :ets.delete(@warm, {:held, job["id"]})
+    :ets.delete(@warm, {:faster, job["id"]})
 
     case :ets.take(@warm, {:offload, job["id"]}) do
       [{_, from, load}] when from != who -> Map.put(job, "offloadedFrom", Map.put(load || %{}, "agent", from))

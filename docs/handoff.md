@@ -33,6 +33,7 @@ cancels the job, which ends the remote process tree.
 | ------ | - |
 | `--project`, `--kind`, `--labels a,b` | which project, task and agents |
 | `--files a b`, `--names x y` | scope the run (see [Selections](#selections)) |
+| `--file a`, `--name x` | one value each, taken as it is even when it starts with `-` (a runner's flag, a lone `--`) |
 | `--affected`, `--affected=then-all` | what the change affects; then the rest ([affected tests](#affected-tests)) |
 | `--fail-fast` | with then-all: the rest is not run once the affected tests fail |
 | `--no-cache` | run even if testor holds a result for this tree ([result cache](#result-cache)) |

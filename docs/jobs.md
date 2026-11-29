@@ -197,6 +197,32 @@ busy or gone), or at once when an overloaded agent passed it on. With a main mac
 standby one, the main one runs everything until it is overloaded or busy, and the standby one
 picks up the rest.
 
+### Speed
+
+Machines differ: the same suite can take 20 s on one and 90 s on another. The queue learns how
+long each agent takes for each project's task, and an agent that asks for a job leaves it to
+another that would finish it sooner. On by default; tune it or turn it off in `config.json`:
+
+```json
+{ "execution": { "speed": { "enabled": true, "margin": 0.25, "minRuns": 3, "maxHoldSeconds": 120 } } }
+```
+
+An agent's estimate for a task is the median time from lease to end of its last 10 full jobs of
+it (passed or failed; not scoped by a selection, not a shard, not an exec job, not a cached
+result), so installs and snapshot writes count, as they do for whoever waits. It needs
+`minRuns` (3) of them: an agent without that many takes jobs as before, which is how it gets
+them. The estimates come from the stored jobs when testor starts and change as jobs end;
+`GET /api/v1/queue` lists them (`estimates`).
+
+An agent holds a job back when another one able to take it (seen in the last minute, with the
+job's labels and project, not overloaded) would be done with it in less than its own estimate
+divided by `1 + margin`: at once when that one is waiting for work, after the job it runs (by
+its own estimate) when it is busy. So with both idle the job goes to the fast machine, and with
+the fast one in the middle of a long run the slow one takes it. The Queue says why a job waits
+(`held for <agent>, done in about 20 s there against 90 s on <agent>`). A job is held for
+`maxHoldSeconds` (120) after it was queued at most; then whoever asks takes it. Standby agents
+and overload apply first; brokers (`execution.queue`) choose agents themselves.
+
 ### Cleaning up workspaces
 
 From the dashboard's **Maintenance** page, **Machines** asks one agent, testor's own machine
