@@ -206,6 +206,8 @@ defmodule Testor.HandoffTest do
       refute Map.has_key?(select, "changed")
     end
 
+    # 2,001 files written: a busy Windows machine (real-time scanning) needs more than a minute.
+    @tag timeout: 240_000
     test "too many changes make a full run" do
       many = Map.new(1..2001, &{"f#{&1}.txt", "#{&1}"})
       snapshot!("big", %{"x" => "x"})

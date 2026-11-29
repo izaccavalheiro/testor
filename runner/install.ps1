@@ -102,6 +102,9 @@ function Stop-Testor {
     Get-CimInstance Win32_Process -Filter "Name='erl.exe' OR Name='werl.exe'" |
       Where-Object { $_.CommandLine -like "*$app*" } |
       ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    # And any process run from the release's files (the VM, epmd), whatever its command line.
+    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$app\", [StringComparison]::OrdinalIgnoreCase) } |
+      ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
   } elseif ($IsLinux) {
     if (Test-Path $unit) { systemctl --user stop testor.service 2>$null }
   } else {
@@ -274,7 +277,15 @@ if ($release) {
 }
 
 Stop-Testor
-if (Test-Path $app) { Remove-Item -Recurse -Force $app }
+# A VM that is ending still holds its files for a moment (Windows): try again for 30 s.
+for ($try = 1; Test-Path $app; $try++) {
+  try { Remove-Item -Recurse -Force $app -ErrorAction Stop }
+  catch {
+    if ($try -ge 30) { throw }
+    if ($try -eq 1) { Write-Host "== waiting for the old release to let go of its files" }
+    Start-Sleep -Seconds 1
+  }
+}
 Move-Item $staging $app
 
 if ($IsWindows) {

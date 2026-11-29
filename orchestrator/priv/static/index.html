@@ -62,6 +62,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .cmd { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .b-running { color: var(--blue); background: var(--blue-bg); }
+.b-leased { color: var(--blue); background: var(--blue-bg); }
+.b-waiting { color: var(--amber); background: var(--amber-bg, var(--hover)); }
 .b-passed { color: var(--green); background: var(--green-bg); }
 .b-failed { color: var(--red); background: var(--red-bg); }
 .b-aborted, .b-cancelled, .b-skipped { color: var(--amber); background: var(--amber-bg); }
@@ -178,7 +180,7 @@ a.tag.node { text-decoration: none; white-space: nowrap; }
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const app = $("#app");
-const S = { runs: new Map(), sessions: [], stats: null, config: null, host: "", ready: false, device: { static: null, sample: null, history: [] }, nodes: {} };
+const S = { runs: new Map(), sessions: [], stats: null, config: null, host: "", ready: false, device: { static: null, sample: null, history: [] }, nodes: {}, queue: null };
 const procSort = { key: "cpu" };
 const filters = { project: "", kind: "", status: "", node: "", q: "" };
 const shotFilters = { project: "" };
@@ -298,7 +300,7 @@ function connect() {
   const es = new EventSource("/events");
   const on = (name, fn) => es.addEventListener(name, (e) => { fn(JSON.parse(e.data)); schedule(); });
   on("snapshot", (d) => {
-    if (!S.ready) setTimeout(loadApprovals);
+    if (!S.ready) { setTimeout(loadApprovals); setTimeout(loadQueue); setInterval(loadQueue, 5000); }
     S.runs = new Map([...d.running, ...d.history].map((r) => [r.id, r]));
     Object.assign(S, { sessions: d.sessions, stats: d.stats, config: d.config, host: d.host, version: d.version, paths: d.paths, linkTtl: d.linkTtl, ready: true });
     if (d.device) S.device = { static: d.device.static, sample: d.device.sample, history: d.device.history || [] };
@@ -327,6 +329,8 @@ function connect() {
   on("stats", (stats) => { S.stats = stats; shotsDirty = artsDirty = true; });
   on("maintenance", (m) => { maint = m; maintSeq++; });
   on("approval", () => loadApprovals());
+  // The job queue (Testor.Jobs.queue): fetched on a job's change, and every 5 s for the agents' load.
+  on("job", () => loadQueue());
   on("device", (d) => { S.device.sample = d.sample; S.device.history = [...S.device.history, d.point].slice(-360); });
   on("device_static", (st) => { S.device.static = st; });
   // Agents' machines (Testor.Nodes): the same stats, by node.
@@ -467,6 +471,8 @@ function renderRuns() {
         <div class="meta">pid ${p.pid} · not started through run.ps1, so no log or screenshots</div>
       </div>`).join("")}
   </div>` : `<div class="panel empty">Nothing is running.</div>`}
+
+  ${queueSection()}
 
   <h2>Latest by task</h2>
   <div class="panel">${byProject.size ? `<div class="board">${[...byProject.entries()].sort().map(([project, list]) => `
@@ -976,6 +982,38 @@ function approvalTarget(a) {
   const name = r ? `${esc(r.project)} · ${esc(r.kind)} <span class="muted">${esc(when(r.startedAt))}</span>` : `<span class="mono">${esc(id)}</span>${a.project ? ` (${esc(a.project)})` : ""}`;
   return `<a href="#/run/${encodeURIComponent(id)}" title="${esc(id)}">${name}</a>`;
 }
+// --- queue ----------------------------------------------------------------------------------------
+let queueBusy = false;
+async function loadQueue() {
+  if (queueBusy) return;
+  queueBusy = true;
+  try { S.queue = await (await api("/api/queue")).json(); schedule(); } catch { /* off, or not allowed: no panel */ } finally { queueBusy = false; }
+}
+function queueSection() {
+  const q = S.queue;
+  if (!q || (!q.jobs.length && !q.agents.length)) return "";
+  const waiting = q.jobs.filter((j) => j.status === "queued"), active = q.jobs.filter((j) => j.status !== "queued");
+  const allOver = q.agents.length && q.agents.every((a) => a.overloaded);
+  const agent = (a) => {
+    const cpu = a.load?.cpu, mem = a.load?.memory;
+    const state = a.overloaded ? `<b style="color:var(--red)">overloaded</b>` : a.busy ? `busy ${a.busy}/${a.slots}` : "idle";
+    return `<span class="chip" title="${esc((a.labels || []).join(", "))} · seen ${esc(ago(a.seenAt))}"><i style="background:${a.overloaded ? "var(--red)" : a.busy ? "var(--blue)" : "var(--green)"}"></i>${esc(a.name)} <small>${state}${cpu != null ? ` · CPU ${Math.round(cpu)}%` : ""}${mem != null ? ` · mem ${Math.round(mem)}%` : ""}</small></span>`;
+  };
+  const row = (j) => `<tr${j.runId ? ` class="click" data-run="${esc(j.runId)}"` : ""}>
+    <td><b>${esc(j.project)}</b> <span class="tag">${esc(j.kind)}</span>${(j.labels || []).map((l) => ` <span class="tag muted">${esc(l)}</span>`).join("")}</td>
+    <td>${badge(j.status === "queued" ? "waiting" : j.status)}</td>
+    <td>${j.agent ? esc(j.agent) : `<span class="muted">–</span>`}</td>
+    <td class="num">${dur(Date.now() - Date.parse(j.createdAt))}</td>
+    <td class="muted">${j.waiting ? esc(j.waiting) : j.offloadedFrom ? `passed on by ${esc(j.offloadedFrom.agent)}${j.offloadedFrom.cpu != null ? ` (CPU ${Math.round(j.offloadedFrom.cpu)}%)` : ""}` : j.status === "queued" ? "waiting for a free agent" : ""}</td></tr>`;
+  return `<h2>Queue <span class="plain">· ${waiting.length} waiting · ${active.length} running · ${q.agents.length} agent${q.agents.length === 1 ? "" : "s"}</span></h2>
+  <div class="panel">
+    <div class="chips" style="padding:10px 14px">${q.agents.map(agent).join("") || `<span class="muted">No agent asked for work in the last minute.</span>`}</div>
+    ${allOver && waiting.length ? `<div class="warn" style="padding:0 14px 10px">⚠ Every agent is overloaded: jobs wait here until one has room.</div>` : ""}
+    ${q.jobs.length ? `<table><thead><tr><th>Job</th><th>State</th><th>Agent</th><th class="num">Age</th><th>Why</th></tr></thead>
+      <tbody>${[...waiting, ...active].map(row).join("")}</tbody></table>` : `<div class="empty">Nothing is queued.</div>`}
+  </div>`;
+}
+
 async function loadApprovals() {
   const el = $("#approvals");
   try {

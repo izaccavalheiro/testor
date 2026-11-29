@@ -134,6 +134,39 @@ Each run it sends is also **signed by the agent** with a key of its own, which t
 the agent's user at its first lease: give every agent a user of its own (see
 [signed by the agent](attestation.md#signed-by-the-agent)).
 
+### Overloaded machines
+
+With `execution.overload` in `config.json`, an agent whose machine is overloaded leaves its next
+job to another agent:
+
+```json
+{ "execution": { "enabled": true, "overload": { "cpu": 80, "memory": 90, "seconds": 60, "maxWaitSeconds": 900 } } }
+```
+
+A machine is overloaded when, over the last `seconds` (60), its CPU averaged `cpu` percent or
+more, or its memory in use did `memory` percent or more (either may be left out). The points are
+the ones the Device page draws: testor's own machine for an agent on it, the node's for an agent
+elsewhere (so that agent needs its [device reports](#nodes-the-agents-machines)).
+
+An overloaded agent takes no new job. One that another agent can take goes there: an agent
+waiting for work (it asked within the last 5 s) that is not overloaded, has the job's labels and
+runs its project (agents send the projects of their `agent.json` with each lease); that job
+records `offloadedFrom`, the agent that passed it on and its load. When every agent able to run
+a job is overloaded, the job waits in the queue until one is not, for `maxWaitSeconds` (900) at
+most; then an overloaded agent takes it after all, so nothing waits forever.
+
+The dashboard's runs page shows the **Queue**: the agents seen in the last minute (idle, busy,
+overloaded, with their CPU and memory), the jobs waiting and why (passed on, or every agent
+overloaded), and the jobs leased or running and where. `GET /api/v1/queue` gives the same. A job meant for one kind of machine says so with
+labels (`"labels": ["windows"]`); without labels any agent with the project may take it. Brokers
+(`execution.queue`) choose agents themselves and do not offload.
+
+An agent meant for overflow only sets `"standby": true` in its `agent.json`: it takes a job once
+the job has waited `execution.standbySeconds` (5) with no other agent taking it (the others are
+busy or gone), or at once when an overloaded agent passed it on. With a main machine and a
+standby one, the main one runs everything until it is overloaded or busy, and the standby one
+picks up the rest.
+
 ## Agents in containers and Kubernetes
 
 `ghcr.io/izaccavalheiro/testor-agent` is the agent as an image (linux/amd64 and linux/arm64,
@@ -365,6 +398,7 @@ role, and keep the `execute` scope (which queues jobs) to people who may use tho
 | `select`, `workspace`, `failFast`, `cache`, `argv`, `claim`, `cached`, `watch` | scoped and affected runs, the worktree, the result cache, exec mode, watch sessions ([handoff](handoff.md)) |
 | `status` | `queued`, `leased`, `running`, `passed`, `failed`, `cancelled`, `expired` |
 | `requestedBy`, `agent` | who asked for it, which agent holds it |
+| `offloadedFrom` | `{agent, cpu, memory}`: the overloaded agent that left it to this one ([overloaded machines](#overloaded-machines)) |
 | `attempts`, `leaseUntil` | tries so far, when the current lease ends (Unix seconds) |
 | `runId`, `exitCode`, `error` | the run it produced, how it ended, why it failed |
 | `createdAt`, `leasedAt`, `startedAt`, `endedAt` | when |

@@ -65,6 +65,7 @@ curl -s -H "authorization: Bearer $TOKEN" "http://my-runner:6767/api/v1/runs/$ID
 | -------- | ----- | - |
 | `GET /api/v1/jobs?status=` | read | jobs, newest first |
 | `GET /api/v1/jobs/:id` | read | one job |
+| `GET /api/v1/queue` | read | `{jobs, agents}`: jobs queued (`waiting`: why), leased and running; agents seen in the last minute with `labels`, `slots`, `busy`, `overloaded`, `load` |
 | `GET /api/v1/approvals?status=` | read | what AI agents asked to do and a person must approve ([approvals](mcp.md#approvals)) |
 | `GET /api/v1/approvals/:id` | read | one, with the tool's result once done |
 | `POST /api/v1/approvals/:id/approve`, `/deny` | the tool's scope on its project | decide; not by the user who asked |
@@ -82,7 +83,7 @@ curl -s -H "authorization: Bearer $TOKEN" "http://my-runner:6767/api/v1/runs/$ID
 | `PUT /api/v1/blobs/sha256:<hex>` | execute | one content, checked against its hash (`snapshots.maxFileMB`) |
 | `GET /api/v1/projects/:p/state/:name?branch=` | read | a state file of the branch, else the default branch's (`X-Testor-State-Branch`) |
 | `POST /api/v1/jobs/:id/cancel` | execute | cancel a queued or running job |
-| `POST /api/v1/agent/lease` | agent | `{labels, wait, instance?, slots?, busy?}`: the oldest job this agent can take (`200`), or `204` after `wait` seconds (25 at most); `instance` (its host) for the warm hint |
+| `POST /api/v1/agent/lease` | agent | `{labels, wait, instance?, slots?, busy?, projects?}` (`projects`: the ones it runs, for [offloading](jobs.md#overloaded-machines)): the oldest job this agent can take (`200`), or `204` after `wait` seconds (25 at most); `instance` (its host) for the warm hint |
 | `GET /api/v1/agent/projects/:p/snapshots/:id` | agent | a snapshot's manifest |
 | `GET /api/v1/agent/jobs/:id/changes?after=&wait=` | agent | a watch session's next snapshot (`200`), or `204` |
 | `POST /api/v1/agent/jobs/:id/streams?offset=` | agent | append the run's stream marks (`o`/`e` per line) |
