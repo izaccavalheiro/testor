@@ -89,6 +89,9 @@
 # TESTOR_ID_TOKEN, masked), keeps it fresh while the run lasts, and sets "env". Cloud SDKs trade it
 # for short-lived credentials; its sub is project:<project>:kind:<kind>.
 #
+# Overflow: "standby": true makes this agent take a job only once it has waited
+# execution.standbySeconds (5) or an overloaded agent passed it on (docs/jobs.md).
+#
 # While a job runs the agent renews its lease every 10 s; testor asks it to cancel through the
 # heartbeat's answer. It runs as the account that starts it: give it the test account
 # (docs/security.md, "Running tests in a separate account").
@@ -148,6 +151,9 @@ $projects = if ($settings.projects) { $settings.projects } else { @{} }
 $skipCert = $settings.skipCertificateCheck -eq $true
 $tools = if ($settings.secretTools) { $settings.secretTools } else { @{} }
 $upload = $settings.upload -eq $true
+# An overflow agent: it takes a job once it has waited execution.standbySeconds, or at once when
+# an overloaded agent passed it on (docs/jobs.md, "Overloaded machines").
+$standby = $settings.standby -eq $true
 
 # The agent's own key (ECDSA P-256), made on its first start: testor pins its public half to
 # this agent at the first lease, and checks the attestation of each run sent with it.
@@ -1164,7 +1170,7 @@ if ($slots -gt 1) {
     }
     if ($children.Count -ge $slots) { Start-Sleep -Milliseconds 500; continue }
     try {
-      $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); wait = $(if ($children.Count) { 2 } else { $Wait }); key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = $slots; busy = $children.Count }
+      $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); standby = $standby; wait = $(if ($children.Count) { 2 } else { $Wait }); key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = $slots; busy = $children.Count }
     } catch { Log "testor did not answer: $($_.Exception.Message)"; Start-Sleep -Seconds 5; continue }
     if (-not $job) { continue }
     $plan = Resolve-Job $job
@@ -1186,7 +1192,7 @@ if ($slots -gt 1) {
 }
 do {
   try {
-    $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); wait = $Wait; key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = 1; busy = 0 }
+    $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); standby = $standby; wait = $Wait; key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = 1; busy = 0 }
     if ($job) { Invoke-Job $job }
   } catch {
     Log "testor did not answer: $($_.Exception.Message)"

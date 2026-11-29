@@ -15,6 +15,8 @@ defmodule Testor.Config do
       "leaseSeconds" => 30,
       "maxAttempts" => 3,
       "warmSeconds" => 2,
+      # How long a queued job waits before a standby agent ("standby": true) may take it.
+      "standbySeconds" => 5,
       "watchIdleMinutes" => 15,
       # A job whose agent was evicted is queued again this many times without spending an attempt.
       "maxPreemptions" => 5

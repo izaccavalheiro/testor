@@ -15,6 +15,9 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
   to another agent that is waiting for one, not overloaded, and has the job's labels and project
   (agents now send their projects with each lease). With no such agent it takes the job itself.
   The job records `offloadedFrom`: the agent and its load.
+- **Standby agents** (`"standby": true` in agent.json): an overflow agent that takes a job once
+  it has waited `execution.standbySeconds` (5) or at once when an overloaded agent passed it on,
+  so a main machine runs everything until it is overloaded or busy.
 
 ## 0.17.0 - 2026-11-29
 

@@ -540,7 +540,10 @@ defmodule Testor.Web.ApiV1 do
       projects =
         if is_list(params["projects"]), do: Enum.filter(params["projects"], &is_binary/1)
 
-      case wait_for_job(agent, labels, deadline, conn.assigns.principal, instance, projects) do
+      # A standby agent (overflow) takes what waited, or what an overloaded agent passed on.
+      opts = [projects: projects, standby: params["standby"] == true]
+
+      case wait_for_job(agent, labels, deadline, conn.assigns.principal, instance, opts) do
         {:ok, job} -> json(conn, 200, job)
         :none -> send_resp(conn, 204, "")
       end
@@ -1059,8 +1062,8 @@ defmodule Testor.Web.ApiV1 do
     end)
   end
 
-  defp wait_for_job(agent, labels, deadline, principal, instance, projects) do
-    case Jobs.lease(agent, labels, &Testor.Access.permits?(principal, &1, "agent"), instance, projects) do
+  defp wait_for_job(agent, labels, deadline, principal, instance, opts) do
+    case Jobs.lease(agent, labels, &Testor.Access.permits?(principal, &1, "agent"), instance, opts) do
       {:ok, job} ->
         {:ok, job}
 
@@ -1069,7 +1072,7 @@ defmodule Testor.Web.ApiV1 do
           :none
         else
           Process.sleep(Application.get_env(:testor, :lease_poll_ms, 500))
-          wait_for_job(agent, labels, deadline, principal, instance, projects)
+          wait_for_job(agent, labels, deadline, principal, instance, opts)
         end
     end
   end

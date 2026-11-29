@@ -267,14 +267,17 @@ defmodule Testor.Jobs do
   The oldest queued job `agent` (with `labels`) can take, leased to it: `{:ok, job}` or `:none`.
   `allow` says which projects the agent may take (an agent user restricted to projects);
   `instance` tells apart agents that share a user (pods of one chart), for the warm hint.
-  `projects`, the ones the agent runs (nil: any), and its machine's load (`Testor.Load`) let an
-  overloaded agent leave a job to another that is idle and not overloaded.
+  Options: `projects`, the ones the agent runs (nil: any), with its machine's load
+  (`Testor.Load`), let an overloaded agent leave a job to another that is idle and not
+  overloaded; `standby: true` (an overflow agent) takes a job only once it has waited
+  `execution.standbySeconds` (5) or an overloaded agent passed it on.
   """
-  def lease(agent, labels, allow \\ fn _project -> true end, instance \\ nil, projects \\ nil) do
+  def lease(agent, labels, allow \\ fn _project -> true end, instance \\ nil, opts \\ []) do
     case Testor.Queue.config() do
       nil ->
         load = Testor.Load.check(agent, instance)
-        GenServer.call(__MODULE__, {:lease, agent, labels, allow, instance || agent, projects, load})
+        opts = %{projects: opts[:projects], standby: opts[:standby] == true}
+        GenServer.call(__MODULE__, {:lease, agent, labels, allow, instance || agent, opts, load})
 
       cfg ->
         lease_from(cfg, Testor.Queue.queues_for(cfg, labels), agent, labels, allow, 10)
@@ -491,11 +494,11 @@ defmodule Testor.Jobs do
     end
   end
 
-  def handle_call({:lease, agent, labels, allow, who, projects, {over, load}}, _from, state) do
+  def handle_call({:lease, agent, labels, allow, who, opts, {over, load}}, _from, state) do
     now = System.monotonic_time(:millisecond)
     :ets.insert(@warm, {{:seen, who}, now, labels})
     :ets.insert(@warm, {{:load, who}, over})
-    :ets.insert(@warm, {{:projects, who}, projects})
+    :ets.insert(@warm, {{:projects, who}, opts.projects})
 
     transact(state, :open, fn jobs ->
       busy =
@@ -514,6 +517,7 @@ defmodule Testor.Jobs do
         |> Enum.filter(&Enum.all?(&1["labels"], fn label -> label in labels end))
         |> Enum.reject(&warm_elsewhere?(&1, who, now))
         |> Enum.reject(&(over and offload?(&1, who, now, load)))
+        |> Enum.reject(&(opts.standby and not standby_may_take?(&1)))
         |> Enum.min_by(&order/1, fn -> nil end)
 
       case candidate do
@@ -842,6 +846,16 @@ defmodule Testor.Jobs do
 
     if other?, do: :ets.insert(@warm, {{:offload, job["id"]}, who, load})
     other?
+  end
+
+  # A standby agent's job: one passed on by an overloaded agent, or one nobody took in time.
+  defp standby_may_take?(job) do
+    wait = (settings()["standbySeconds"] || 5) * 1000
+
+    {:ok, created, _} = DateTime.from_iso8601(job["createdAt"])
+
+    :ets.member(@warm, {:offload, job["id"]}) or
+      DateTime.diff(DateTime.utc_now(), created, :millisecond) >= wait
   end
 
   defp offloaded(job, who) do

@@ -156,6 +156,12 @@ was passed over by and that machine's load. A job meant for one kind of machine 
 labels (`"labels": ["windows"]`); without labels any agent with the project may take it. Brokers
 (`execution.queue`) choose agents themselves and do not offload.
 
+An agent meant for overflow only sets `"standby": true` in its `agent.json`: it takes a job once
+the job has waited `execution.standbySeconds` (5) with no other agent taking it (the others are
+busy or gone), or at once when an overloaded agent passed it on. With a main machine and a
+standby one, the main one runs everything until it is overloaded or busy, and the standby one
+picks up the rest.
+
 ## Agents in containers and Kubernetes
 
 `ghcr.io/izaccavalheiro/testor-agent` is the agent as an image (linux/amd64 and linux/arm64,
