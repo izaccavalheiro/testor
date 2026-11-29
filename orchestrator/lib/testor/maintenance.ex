@@ -139,8 +139,10 @@ defmodule Testor.Maintenance do
 
       :clean ->
         Logger.info("maintenance: freed #{result["freed"]} bytes")
-        # What the scan showed is gone: measure again.
-        {:noreply, start_scan(%{state | doing: nil, last_clean: result, scan: nil, plans: %{}})}
+        state = %{state | doing: nil, last_clean: result, scan: nil, plans: %{}}
+        # What the scan showed is gone: measure again, after a cleaning someone chose. One on its
+        # own leaves the next scan to whoever looks (measuring every cache takes a while).
+        {:noreply, if(result["auto"], do: publish(state), else: start_scan(state))}
     end
   end
 

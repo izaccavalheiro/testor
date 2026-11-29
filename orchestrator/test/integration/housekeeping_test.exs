@@ -383,8 +383,8 @@ defmodule Testor.Integration.HousekeepingTest do
       refute File.exists?(idle)
       assert File.exists?(used)
 
-      # Nothing idle left: nothing is deleted.
-      wait_until(fn -> Maintenance.state()["scanning"] == false end, 60_000)
+      # Nothing idle left: nothing is deleted. No scan follows a cleaning on its own.
+      assert %{"scanning" => false, "scan" => nil} = Maintenance.state()
       send(Maintenance, :auto_try)
       wait_until(fn -> done.() and Maintenance.state()["lastClean"]["targets"] == [] end, 60_000)
     end
