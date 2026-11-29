@@ -35,9 +35,23 @@ defmodule Testor.MixProject do
             )
       ],
       releases: [
-        testor: [include_executables_for: [:unix, :windows]]
+        testor: [include_executables_for: [:unix, :windows], steps: [:assemble, &copy_runner/1]]
       ]
     ]
+  end
+
+  # The agent's scripts go with the release (priv/runner): testor serves them to the machines
+  # that join as agents (Testor.Scripts, runner/agent-install.ps1).
+  def copy_runner(release) do
+    dir = Path.join([release.path, "lib", "testor-#{release.version}", "priv", "runner"])
+    File.mkdir_p!(dir)
+
+    for name <- ~w(run.ps1 agent.ps1 device.ps1 agent-install.ps1),
+        source = Path.expand("../runner/#{name}", __DIR__),
+        File.exists?(source),
+        do: File.cp!(source, Path.join(dir, name))
+
+    release
   end
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]

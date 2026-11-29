@@ -99,6 +99,9 @@ defmodule Testor.Auth do
 
   def enabled?, do: settings().enabled
 
+  @doc "Reads auth.json and the keys again at the next call (a change made here applies at once)."
+  def reload, do: :persistent_term.erase({__MODULE__, :settings})
+
   defp cached do
     now = System.monotonic_time(:millisecond)
 
@@ -150,6 +153,17 @@ defmodule Testor.Auth do
     error ->
       Logger.error("auth: #{Exception.message(error)}; refusing every request until it is fixed")
       locked()
+  end
+
+  @doc "Changes auth.json with `fun` (its contents in, the new contents out), written whole (mode 0600)."
+  def update_raw(fun) do
+    path = auth_file()
+    raw = read_raw() |> fun.()
+    File.mkdir_p!(Path.dirname(path))
+    tmp = path <> ".tmp"
+    File.write!(tmp, [:json.format(raw), "\n"])
+    _ = File.chmod(tmp, 0o600)
+    File.rename!(tmp, path)
   end
 
   @doc "The contents of auth.json, `%{}` when there is none. Raises when it cannot be read."

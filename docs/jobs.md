@@ -136,11 +136,12 @@ the agent's user at its first lease: give every agent a user of its own (see
 
 ### Overloaded machines
 
-With `execution.overload` in `config.json`, an agent whose machine is overloaded leaves its next
-job to another agent:
+An agent whose machine is overloaded leaves its next job to another agent. By default that is a
+CPU averaging 70% or more over a minute, so 30% stays free; change it, or add a memory limit, in
+`config.json` (`"overload": null` turns it off):
 
 ```json
-{ "execution": { "enabled": true, "overload": { "cpu": 80, "memory": 90, "seconds": 60, "maxWaitSeconds": 900 } } }
+{ "execution": { "enabled": true, "overload": { "cpu": 70, "memory": 90, "seconds": 60, "maxWaitSeconds": 900 } } }
 ```
 
 A machine is overloaded when, over the last `seconds` (60), its CPU averaged `cpu` percent or

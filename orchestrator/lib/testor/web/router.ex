@@ -111,6 +111,13 @@ defmodule Testor.Web.Router do
     end
   end
 
+  # The agent's installer (runner/agent-install.ps1), which joins a machine with a code.
+  get "/agent-install.ps1" do
+    conn
+    |> put_resp_content_type("text/plain")
+    |> send_file(200, Testor.Scripts.path("agent-install.ps1"))
+  end
+
   get "/api/health" do
     json(conn, 200, Views.health(conn.assigns[:principal]))
   end

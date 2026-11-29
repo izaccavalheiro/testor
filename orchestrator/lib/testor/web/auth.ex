@@ -183,6 +183,8 @@ defmodule Testor.Web.Auth do
       {"POST", ["api", "maintenance", "clean"]} -> "maintain"
       {"POST", ["api", "v1", "maintenance", "clean"]} -> "maintain"
       {"GET", ["api", "v1", "audit"]} -> "maintain"
+      {"POST", ["api", "v1", "agents", "codes"]} -> "maintain"
+      {"POST", ["api", "v1", "agents", "cleanup"]} -> "maintain"
       {"POST", ["api", "v1", "jobs"]} -> "execute"
       {"POST", ["api", "v1", "jobs", _, "cancel"]} -> "execute"
       {"POST", ["api", "v1", "projects", _, "snapshots"]} -> "execute"
@@ -203,6 +205,8 @@ defmodule Testor.Web.Auth do
       ["api", "health"] -> true
       ["api", "v1", "health"] -> true
       ["api", "v1", "openapi.json"] -> true
+      # The agent's installer holds nothing secret; what it does needs a join code.
+      ["agent-install.ps1"] -> true
       [".well-known", "jwks.json"] -> true
       [".well-known", "openid-configuration"] -> true
       ["auth", page] when page in ["login", "callback", "signed-out"] -> true
@@ -213,6 +217,7 @@ defmodule Testor.Web.Auth do
   end
 
   def public?(%Plug.Conn{method: "POST", path_info: ["auth", "logout"]}), do: true
+  def public?(%Plug.Conn{method: "POST", path_info: ["api", "v1", "enroll"]}), do: true
   def public?(_conn), do: false
 
   # Basic comes first: browsers prompt for the first scheme they support.

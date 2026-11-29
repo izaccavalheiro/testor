@@ -193,6 +193,122 @@ defmodule Testor.Web.ApiV1 do
     json(conn, 200, %{"entries" => entries, "verified" => verified})
   end
 
+  # A one-time code for a machine to join as an agent (Testor.Enroll), with the command that
+  # does it there.
+  post "/agents/codes" do
+    with {:ok, params, conn} <- body_params(conn) do
+      case Testor.Enroll.create(Testor.Auth.who(conn.assigns.principal), params["hours"] || 24) do
+        {:ok, made} ->
+          url = params["server"] || "#{conn.scheme}://#{conn.host}:#{conn.port}"
+          json(conn, 201, Map.put(made, "command", install_command(url, made["code"])))
+
+        {:error, message} ->
+          error(conn, 400, "bad_request", message)
+      end
+    else
+      {:error, conn} -> conn
+    end
+  end
+
+  # Without credentials: the code is the credential (Testor.Web.Auth.public?/1).
+  post "/enroll" do
+    with {:ok, params, conn} <- body_params(conn) do
+      address = conn.remote_ip |> :inet.ntoa() |> to_string()
+
+      case Testor.Enroll.redeem(params["code"], params["name"], address) do
+        {:ok, joined} ->
+          json(conn, 201, joined)
+
+        {:error, status, message} ->
+          error(conn, status, if(status == 429, do: "rate_limited", else: "forbidden"), message)
+      end
+    else
+      {:error, conn} -> conn
+    end
+  end
+
+  # Space cleanup on the machines (Testor.AgentCommands, Testor.Maintenance.clean_now/1): one
+  # agent ("agent"), testor's own machine ("testor": true), or all of them ("all": true).
+  post "/agents/cleanup" do
+    with {:ok, params, conn} <- body_params(conn) do
+      by = Testor.Auth.who(conn.assigns.principal)
+      all = params["all"] == true
+      agent = params["agent"]
+
+      cond do
+        not all and params["testor"] != true and not is_binary(agent) ->
+          error(conn, 400, "bad_request", "name an agent, \"testor\": true or \"all\": true")
+
+        is_binary(agent) and not Testor.Auth.valid_name?(agent) ->
+          error(conn, 400, "bad_request", "bad agent name")
+
+        true ->
+          if all, do: Testor.AgentCommands.request_cleanup(:all)
+          if is_binary(agent), do: Testor.AgentCommands.request_cleanup(agent)
+
+          testor =
+            if all or params["testor"] == true,
+              do: if(match?({:ok, _}, Testor.Maintenance.clean_now(by)), do: "started", else: "busy")
+
+          Testor.Audit.record("cleanup_requested", %{"by" => by, "agent" => agent, "all" => all})
+          json(conn, 202, %{"agents" => if(all, do: "all", else: agent), "testor" => testor})
+      end
+    else
+      {:error, conn} -> conn
+    end
+  end
+
+  get "/agents/cleanup" do
+    agents = for a <- Jobs.queue()["agents"], do: a["name"] |> String.split("/") |> hd()
+    state = Testor.AgentCommands.state()
+
+    known =
+      Map.new(Enum.uniq(agents), &{&1, %{"requestedAt" => state["all"], "takenAt" => nil, "result" => nil}})
+
+    json(conn, 200, %{
+      "agents" => Map.merge(known, state["agents"]),
+      "testor" => Testor.Maintenance.state()["lastClean"]
+    })
+  end
+
+  # What the dashboard asked this agent to do (polled while it waits for work).
+  get "/agent/commands" do
+    case signed_in(conn) do
+      {:ok, agent} -> json(conn, 200, Testor.AgentCommands.take(agent))
+      {:error, conn} -> conn
+    end
+  end
+
+  post "/agent/cleanup" do
+    with {:ok, agent} <- signed_in(conn),
+         {:ok, params, conn} <- body_params(conn) do
+      Testor.AgentCommands.done(agent, Map.take(params, ["removed", "freed", "errors"]))
+      json(conn, 200, %{"ok" => true})
+    else
+      {:error, conn} -> conn
+    end
+  end
+
+  # An agent's next token, before its current one expires.
+  post "/agent/token" do
+    case signed_in(conn) do
+      {:ok, agent} -> json(conn, 200, Testor.Enroll.renew(agent))
+      {:error, conn} -> conn
+    end
+  end
+
+  # The agent's scripts, to install and to update (Testor.Scripts).
+  get "/agent/scripts" do
+    json(conn, 200, Testor.Scripts.manifest())
+  end
+
+  get "/agent/scripts/:name" do
+    case Testor.Scripts.path(name) do
+      nil -> error(conn, 404, "not_found", "no script #{name}")
+      file -> conn |> put_resp_content_type("text/plain") |> send_file(200, file)
+    end
+  end
+
   get "/agents" do
     json(conn, 200, %{
       "data" => Testor.AgentKeys.all() |> Enum.map(fn {name, key} -> Map.put(key, "agent", name) end)
@@ -1027,6 +1143,12 @@ defmodule Testor.Web.ApiV1 do
   defp with_id(conn, id, fun) do
     if valid_id?(id), do: fun.(conn), else: error(conn, 400, "bad_request", "bad id")
   end
+
+  @doc false
+  # What joins a machine: PowerShell 7 downloads the installer from testor and runs it.
+  def install_command(url, code),
+    do:
+      "pwsh -NoProfile -Command \"irm #{url}/agent-install.ps1 -OutFile agent-install.ps1; ./agent-install.ps1 -Server #{url} -Code #{code}\""
 
   # Jobs are asked for and taken by someone: never anonymously, even with authentication off.
   defp signed_in(conn) do

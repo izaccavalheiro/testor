@@ -1,9 +1,10 @@
 defmodule Testor.Load do
   @moduledoc """
   Whether an agent's machine is overloaded, so the queue hands its next job to another agent
-  (`Testor.Jobs`): `execution.overload` in config.json, off until set.
+  (`Testor.Jobs`): `execution.overload` in config.json, by default a CPU at 70% (30% left);
+  `null` turns it off.
 
-      {"execution": {"overload": {"cpu": 85, "memory": 90, "seconds": 60}}}
+      {"execution": {"overload": {"cpu": 70, "memory": 90, "seconds": 60}}}
 
   A machine is overloaded when, over the last `seconds` (60), its CPU averaged `cpu` percent or
   more, or its memory in use did `memory` percent or more (either may be left out). The points

@@ -372,7 +372,8 @@ function connect() {
   on("run_removed", (d) => { S.runs.delete(d.id); shotsDirty = artsDirty = true; });
   on("sessions", (list) => { S.sessions = list; });
   on("stats", (stats) => { S.stats = stats; shotsDirty = artsDirty = true; });
-  on("maintenance", (m) => { maint = m; maintSeq++; });
+  on("maintenance", (m) => { maint = m; maintSeq++; if (route.name === "maintenance" && !m.cleaning) loadMachines(); });
+  on("agent_cleanup", () => { if (route.name === "maintenance") loadMachines(); });
   on("approval", () => loadApprovals());
   // The job queue (Testor.Jobs.queue): fetched on a job's change, and every 5 s for the agents' load.
   on("job", () => { if (queueShown()) loadQueue(); });
@@ -414,7 +415,7 @@ function enter() {
   if (route.name === "device") app.innerHTML = `<div id="device-view"></div>`;
   if (route.name === "shots") { app.innerHTML = `<div id="shots-view"></div>`; shotsDirty = true; }
   if (route.name === "artifacts") { app.innerHTML = `<div id="arts-view"></div>`; artsDirty = true; }
-  if (route.name === "maintenance") { app.innerHTML = `<div id="maint-view"></div>`; loadMaint(); }
+  if (route.name === "maintenance") { app.innerHTML = `<div id="maint-view"></div>`; loadMaint(); loadMachines(); }
   if (route.name === "runs") { app.innerHTML = `<div id="runs-view"></div>`; if (queueShown()) loadQueue(); }
   if (route.name === "hub") { app.innerHTML = `<div id="hub-view"></div>`; loadHub(); }
   schedule();
@@ -812,6 +813,29 @@ async function maintRequest(path, opts) {
 async function loadMaint() {
   try { await maintRequest("/api/maintenance"); } catch (e) { maint = { error: e.message }; schedule(); }
 }
+// Space cleanup per machine: testor's own (its project snapshots) and each agent's workspaces.
+let machines = null;
+async function loadMachines() {
+  try { machines = await (await api("/api/v1/agents/cleanup")).json(); } catch { machines = null; }
+  schedule();
+}
+function machinesSection() {
+  if (!machines) return "";
+  const t = machines.testor;
+  const row = (name, label, last, state) => `<tr>
+    <td><b>${esc(label)}</b></td>
+    <td>${state}</td>
+    <td>${last ? `freed ${bytes(last.freed)} ${ago(last.at)}${last.errors?.length ? ` · <span title="${esc(last.errors.join("; "))}">⚠ ${last.errors.length} not removed</span>` : ""}` : `<span class="muted">–</span>`}</td>
+    <td class="num"><button class="small" data-clean="${esc(name)}">Clean up</button></td></tr>`;
+  const agentState = (a) => !a.requestedAt || (a.result && a.result.at >= a.requestedAt) ? `<span class="muted">idle</span>`
+    : a.takenAt && a.takenAt >= a.requestedAt ? badge("running") : `<span class="muted">asked ${ago(a.requestedAt)}, waits until the agent is idle</span>`;
+  const names = Object.keys(machines.agents).sort();
+  return `<h2>Machines <span class="plain muted">· delete the workspaces no job uses now; the next job rebuilds them</span></h2>
+  <div class="panel"><table>
+    <thead><tr><th>Machine</th><th>State</th><th>Last cleanup</th><th class="num"><button class="small danger" data-clean="*">Clean up all</button></th></tr></thead>
+    <tbody>${row("testor", `${S.host} · testor (project snapshots)`, t && (t.auto || t.by) ? t : null, maint.cleaning ? badge("running") : `<span class="muted">idle</span>`)}
+    ${names.map((n) => row(n, n, machines.agents[n].result, agentState(machines.agents[n]))).join("")}</tbody></table></div>`;
+}
 function renderMaint() {
   if (!maint) { paint($("#maint-view"), `<div class="panel empty">Loading…</div>`); return; }
   const scan = maint.scan, busy = maint.scanning || maint.cleaning;
@@ -830,6 +854,7 @@ function renderMaint() {
     ${maint.settings?.autoCleanHours > 0 ? `<div class="muted" style="margin-top:6px">Every ${maint.settings.autoCleanHours} h, project snapshots idle for ${maint.settings.snapshotIdleDays} days are deleted on their own while nothing runs (<span class="mono">maintenance.autoCleanHours</span>; 0 turns it off).</div>` : ""}
     ${last ? `<div class="muted" style="margin-top:6px">Last cleaning${last.auto ? " (on its own)" : ""} ${ago(last.at)}: freed ${bytes(last.freed)}${lastErrors ? ` · some files could not be removed (in use?): ${esc(last.targets.flatMap((t) => t.errors).slice(0, 3).join("; "))}` : ""}</div>` : ""}
   </div>
+  ${machinesSection()}
   <h2>Targets${scan ? ` <span class="plain muted">· scanned ${ago(scan.at)}</span>` : ""}</h2>
   ${scan ? (scan.targets.length ? `<div class="panel"><table>
     <thead><tr><th></th><th>Target</th><th class="hide-sm">Path</th><th class="num">Size</th><th class="num hide-sm">Files</th><th>Last used</th></tr></thead>
@@ -842,6 +867,17 @@ function renderMaint() {
       <button class="danger" id="m-clean" style="margin-left:auto" ${!canPick || running || !chosen.length ? "disabled" : ""}>${maint.cleaning ? "Cleaning…" : "Clean chosen"}</button></div>`
     : `<div class="panel empty">Nothing to reclaim.</div>`)
     : `<div class="panel empty">${maint.scanning ? "Measuring… walking dependency folders can take a minute." : "Not scanned yet. A scan only measures; nothing is deleted until you choose targets and confirm."}</div>`}`, () => {
+    app.querySelectorAll("[data-clean]").forEach((el) => el.addEventListener("click", async () => {
+      const who = el.dataset.clean;
+      const what = who === "*" ? "every machine (testor's and each agent's)" : who === "testor" ? `${S.host} (testor's project snapshots)` : who;
+      if (!confirm(`Delete the workspaces no job uses now on ${what}? The next job rebuilds them (upload, install).`)) return;
+      const body = who === "*" ? { all: true } : who === "testor" ? { testor: true } : { agent: who };
+      try {
+        const r = await (await api("/api/v1/agents/cleanup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+        if (r.testor === "busy") alert("testor's machine is busy with a scan or a cleaning; try again in a moment.");
+      } catch (e) { alert(e.message); }
+      loadMachines(); loadMaint();
+    }));
     $("#m-scan").addEventListener("click", async () => {
       try { await maintRequest("/api/maintenance/scan", { method: "POST" }); } catch (e) { alert(e.message); }
     });

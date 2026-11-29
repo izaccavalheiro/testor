@@ -18,6 +18,7 @@
 #   task testor:user      add a user (USER=ada ROLE=admin, password from TESTOR_PASSWORD): auth on
 #   task testor:projects  limit a user to some projects (USER=ci PROJECTS="web lib-*", "web=operator docs=viewer", or all)
 #   task testor:token     print a Bearer token (USER=ada DAYS=30 SCOPE=read) for MCP clients, CI
+#   task testor:join      a one-time code and the command that joins a machine as an agent
 #   task testor:status / testor:logs / testor:uninstall
 #
 # Optional vars: PORT (6767), WORKSPACES (test-run, under the runner user's home), HOME_DIR
@@ -197,6 +198,15 @@ tasks:
           SCRIPT: |
             {{._EVAL}} "Testor.Auth.CLI.token ~s[{{.USER}}], {{.DAYS | default "30"}}{{if .SCOPE}}, ~s[{{.SCOPE}}]{{end}}"
 
+  join:
+    desc: Print a one-time code and the command that joins a machine as an agent (URL=http://<runner>:<port>, HOURS=24)
+    cmds:
+      - task: ps
+        vars:
+          LABEL: join code
+          SCRIPT: |
+            {{._EVAL}} "Testor.Auth.CLI.join ~s[{{.URL | default (printf "http://%s:%s" .RUNNER ._PORT)}}], {{.HOURS | default "24"}}"
+
   projects:
     desc: Limit a user to some projects (USER=, PROJECTS="web lib-*", a role per project "web=operator docs=viewer", or PROJECTS=all)
     requires:
@@ -250,9 +260,12 @@ tasks:
     cmds:
       - cmd: 'echo "[{{.RUNNER}}] {{.LABEL | default "script"}}"'
         silent: true
-      # The prelude and the script travel base64-encoded inside single quotes, which both a POSIX
-      # shell and PowerShell (whichever is the runner's login shell) pass on as they are.
+      # The prelude and the script go as a file (scp, into the runner user's home), which runs
+      # with -File and deletes itself first: antivirus software (Avast, Defender) may refuse a
+      # command line that decodes base64 into a script block and runs it.
       - cmd: >-
-          {{if .STDIN}}{{.STDIN}} | {{end}}ssh {{.RUNNER}}
-          "pwsh -NoProfile -NonInteractive -Command '&([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\"{{b64enc (print ._PRELUDE .SCRIPT)}}\"))))'"{{if .OUT}} | {{.OUT}}{{end}}
+          tmp="$(mktemp)" && name="testor-task-$$-$RANDOM.ps1" &&
+          printf '%s' '{{b64enc (print "Remove-Item -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue\n" ._PRELUDE .SCRIPT)}}' | base64 -d > "$tmp" &&
+          scp -q "$tmp" "{{.RUNNER}}:$name" && rm -f "$tmp" &&
+          {{if .STDIN}}{{.STDIN}} | {{end}}ssh {{.RUNNER}} "pwsh -NoProfile -NonInteractive -File $name"{{if .OUT}} | {{.OUT}}{{end}}
         silent: true
