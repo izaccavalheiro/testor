@@ -31,6 +31,9 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 - **`testor run --labels macos` failed with a 500**: with one label, the client sent it as a
   string, which crashed the result cache's lookup of a snapshot job. The client now sends a list,
   and a job whose labels are not one is turned down (400) as before.
+- **Running runs' cards overflowed a phone's screen**: a long command (kept on one line) widened
+  the card past the window, hiding the elapsed time and Cancel. Cards now keep to the screen's
+  width, the command is cut short with an ellipsis, and the card's top line wraps.
 
 ## 0.17.0 - 2026-11-29
 

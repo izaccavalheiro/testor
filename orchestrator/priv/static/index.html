@@ -43,10 +43,11 @@ h2 .plain { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .tile .sub { color: var(--muted); font-size: 12px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
 .panel > h3 { font-size: 13px; margin: 14px 14px 8px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 12px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--blue); border-radius: 10px; padding: 12px 14px; cursor: pointer; }
+/* min(): a column narrower than 400px on a phone; min-width: 0 keeps a long command from widening a card. */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); gap: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--blue); border-radius: 10px; padding: 12px 14px; cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
 .card:hover { background: var(--hover); }
-.card .top { display: flex; gap: 8px; align-items: center; }
+.card .top { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 .card .meta { color: var(--muted); font-size: 12px; margin-top: 4px; }
 .card pre { margin: 8px 0 0; padding: 8px; background: var(--bg); border-radius: 6px; max-height: 112px; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 pre, code, .mono { font-family: var(--mono); font-size: 12px; }
@@ -153,7 +154,7 @@ a.tag.node { text-decoration: none; white-space: nowrap; }
   .approvals { margin: 12px 12px 0; }
   th, td { white-space: nowrap; }
   td.path, .cmd { white-space: nowrap; }
-  main { padding: 12px; } .cards { grid-template-columns: 1fr; } .cmd { max-width: 160px; } .hide-sm { display: none; } .board { grid-template-columns: 1fr; } }
+  main { padding: 12px; } .cards { grid-template-columns: minmax(0, 1fr); } .cmd { max-width: 160px; } .hide-sm { display: none; } .board { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
