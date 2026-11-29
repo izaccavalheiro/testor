@@ -7,6 +7,33 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+### Added
+
+- **Jobs go to the agent that finishes them first** (`execution.speed`, on by default: `margin`
+  0.25, `minRuns` 3, `maxHoldSeconds` 120). The queue keeps how long each agent took for each
+  project's task (the median of its last 10 full jobs), and an agent that asks for a job leaves
+  it to another able to take it that would be done sooner: at once when that one is waiting,
+  after its running job when it is busy. The Queue says which agent a job is held for and why;
+  `GET /api/v1/queue` lists the estimates.
+- **`testor run --file a` and `--name x`**: one selection value each, taken as it is, so a
+  test runner's flag (`--project=desktop`, `-g`, a lone `--`) can go in a selection.
+
+### Changed
+
+- The Device page's full sample comes every 10 s instead of 3 s while the CPU is at the overload
+  limit (`execution.overload.cpu`, else 90%): sampling took a good part of a core from a busy
+  runner.
+
+### Fixed
+
+- **Selections reach string commands.** The agent wrapped its list of passes twice, so a command
+  given as a string (not `argv`) got no `TESTOR_SELECT_FILES` or `TESTOR_SELECT_NAMES` and ran
+  everything, and an affected-then-all job ran its two passes as one.
+- **testor's Windows task runs above normal priority** (3). A scheduled task's default is below
+  normal (7), so tests on the same machine starved the server: its answers to agents and clients
+  timed out (500s, cancelled jobs) whenever the runner was busy. Reinstall (`task testor:deploy`)
+  to apply it.
+
 ## 0.18.0 - 2026-11-29
 
 ### Added

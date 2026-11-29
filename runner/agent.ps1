@@ -1014,7 +1014,9 @@ function Invoke-Job($job) {
   # The runs this job makes, one after the other (docs/handoff.md): one; the affected tests,
   # then the rest; a watch session's, started again on a change in restart mode.
   $passes = [Collections.Generic.List[object]]::new()
-  foreach ($p in @(Get-Passes $job $plan $runDir)) { $passes.Add($p) }
+  # Get-Passes returns its list as one value (", @(...)"): wrapped again in @(), the passes were
+  # one array, so a string command saw no TESTOR_SELECT_FILES or _NAMES, and two passes ran as one.
+  foreach ($p in (Get-Passes $job $plan $runDir)) { $passes.Add($p) }
   $seq = [long]$(if ($job.seq) { $job.seq } else { 0 })
   $cancelledAt = $null
   $lost = $false

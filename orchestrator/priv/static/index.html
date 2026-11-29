@@ -1127,7 +1127,26 @@ function queueSection() {
     ${allOver && waiting.length ? `<div class="warn" style="padding:0 14px 10px">⚠ Every agent is overloaded: jobs wait here until one has room.</div>` : ""}
     ${q.jobs.length ? `<table><thead><tr><th>Job</th><th>State</th><th>Agent</th><th class="num">Age</th><th>Why</th></tr></thead>
       <tbody>${[...waiting, ...active].map(row).join("")}</tbody></table>` : `<div class="empty">Nothing is queued.</div>`}
-  </div>`;
+  </div>${speedPanel(q.estimates || [])}`;
+}
+
+// How long each agent takes for each task (Testor.Speed): the queue holds a job for the one that
+// finishes it first. Fastest first; the fastest in bold.
+function speedPanel(estimates) {
+  if (!estimates.length) return "";
+  const tasks = new Map();
+  for (const e of estimates) {
+    const key = `${e.project}\u0000${e.kind}`;
+    if (!tasks.has(key)) tasks.set(key, []);
+    tasks.get(key).push(e);
+  }
+  const rows = [...tasks.values()].map((list) => {
+    list.sort((a, b) => a.p50Ms - b.p50Ms);
+    const cells = list.map((e, i) => `${i === 0 && list.length > 1 ? "<b>" : ""}${esc(e.agent)} ${dur(e.p50Ms)}${i === 0 && list.length > 1 ? "</b>" : ""} <span class="muted">(${e.runs})</span>`);
+    return `<tr><td><b>${esc(list[0].project)}</b> <span class="tag">${esc(list[0].kind)}</span></td><td>${cells.join(" · ")}</td></tr>`;
+  });
+  return `<h2>Speed <span class="plain">· median of each agent's last full jobs; a job waits for the one that finishes it first</span></h2>
+  <div class="panel"><table><thead><tr><th>Task</th><th>Agents</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 }
 
 async function loadApprovals() {

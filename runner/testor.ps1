@@ -3,7 +3,7 @@
 # ran here: the run's stdout on stdout, its stderr on stderr, its exit code as this one's.
 #
 #   pwsh testor.ps1 run [--project p] [--kind test] [--labels linux,gpu] [--files a b] [--names x y]
-#                       [--affected | --affected=then-all] [--fail-fast] [--no-cache] [--digest] [--quiet]
+#                       [--file a] [--name x] [--affected | --affected=then-all] [--fail-fast] [--no-cache] [--digest] [--quiet]
 #                       [--workspace w] [--root dir] [--snapshot-only] [-- <argv>]
 #   pwsh testor.ps1 watch [--project p] [--kind watch] [--labels ...]
 #
@@ -11,7 +11,8 @@
 # the job, follows its output, and exits with its exit code; Ctrl+C cancels it, which ends the
 # remote process tree. A result testor already holds for the same tree and command comes back at
 # once (the result cache), replayed. --files and --names scope the run (the agent's agent.json
-# says how its command takes them); --affected runs what the change since the branch's last
+# says how its command takes them); --file and --name add one each, taken as it is even when it
+# starts with "-" (a test runner's flag, --project=desktop, or a lone "--"); --affected runs what the change since the branch's last
 # snapshot affects, then-all the rest after; --digest prints the failures after the output, and
 # --quiet --digest only them. -- <argv> sends a command (exec mode: an agent that accepts yours).
 # --snapshot-only sends the tree and prints its snapshot's id, for an MCP client (docs/mcp.md).
@@ -44,6 +45,8 @@ for ($i = 1; $i -lt $args.Count; $i++) {
     "^--labels$" { $opts.labels = @("$($args[++$i])" -split "," | Where-Object { $_ }); $list = $null; continue }
     "^--files$" { $list = "files"; continue }
     "^--names$" { $list = "names"; continue }
+    "^--file$" { if ($i + 1 -ge $args.Count) { Fail "--file takes a path" }; $opts.files += "$($args[++$i])"; continue }
+    "^--name$" { if ($i + 1 -ge $args.Count) { Fail "--name takes a value" }; $opts.names += "$($args[++$i])"; continue }
     "^--affected$" { $opts.affected = $true; $list = $null; continue }
     "^--affected=then-all$" { $opts.affected = "then-all"; $list = $null; continue }
     "^--fail-fast$" { $opts.failFast = $true; $list = $null; continue }

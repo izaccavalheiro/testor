@@ -45,7 +45,9 @@ cat > "$WORK/agent.json" <<'JSON'
 { "server": "http://testor:6767", "home": "/home/agent/testor", "upload": true, "labels": ["linux"],
   "projects": { "hand": { "snapshots": true, "cache": true,
     "commands": { "test": { "argv": ["pwsh", "-NoProfile", "-File", "t.ps1"],
-                            "select": { "files": "append", "names": ["-Name", "{}"] } } } } } }
+                            "select": { "files": "append", "names": ["-Name", "{}"] } },
+      "list": { "command": "'files=[' + ((Get-Content $env:TESTOR_SELECT_FILES) -join '|') + '] names=[' + ((Get-Content $env:TESTOR_SELECT_NAMES) -join '|') + ']'",
+                "select": { "files": "append", "names": "append" } } } } } }
 JSON
 chmod 644 "$WORK/agent.json"
 docker run -d --name "$NET-agent" --network "$NET" -e TESTOR_AGENT_TOKEN="$AGENT_TOKEN" -v "$WORK/agent.json:/etc/testor-agent/agent.json:ro" \
@@ -80,6 +82,13 @@ run --files 'a b.test.ts' --names 'adds; rm -rf /' > "$WORK/scoped.out" 2> "$WOR
 set -e
 grep -qx "out: \[a b.test.ts\] \[-Name\] \[adds; rm -rf /\]" "$WORK/scoped.out" || { cat "$WORK/scoped.out" "$WORK/scoped.err"; docker logs "$NET-agent" | tail -5; echo "FAIL: the selection did not arrive as arguments"; exit 1; }
 
+# A string command reads the selection from TESTOR_SELECT_FILES and _NAMES; --file and --name
+# take one value each as it is, a leading "-" included.
+set +e
+run --kind list --file 'x.test.ts' --name 'e2e' --name '--project=desktop' --name '--' > "$WORK/list.out" 2> "$WORK/list.err"
+set -e
+grep -qx "files=\[x.test.ts\] names=\[e2e|--project=desktop|--\]" "$WORK/list.out" || { cat "$WORK/list.out" "$WORK/list.err"; docker logs "$NET-agent" | tail -5; echo "FAIL: a string command did not get the selection files"; exit 1; }
+
 # Passing, then the same tree again: answered from the cache, its output replayed.
 rm "$WORK/hand/fail"
 run > "$WORK/pass.out" 2>/dev/null || { echo "FAIL: the passing run did not exit 0"; exit 1; }
@@ -88,4 +97,4 @@ run > "$WORK/cached.out" 2> "$WORK/cached.err" || { echo "FAIL: the cached run d
 echo "cached in $(( ($(date +%s%N) - START) / 1000000 )) ms"
 grep -q "cached result of" "$WORK/cached.err" || { cat "$WORK/cached.err"; echo "FAIL: the second run was not answered from the cache"; exit 1; }
 cmp "$WORK/pass.out" "$WORK/cached.out" || { echo "FAIL: the cached output differs"; exit 1; }
-echo "ok: testor run kept stdout, stderr and the exit code, passed a selection as arguments, and answered a rerun from the cache"
+echo "ok: testor run kept stdout, stderr and the exit code, passed a selection as arguments and as files, and answered a rerun from the cache"
