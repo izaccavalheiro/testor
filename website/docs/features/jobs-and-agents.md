@@ -15,6 +15,9 @@ Off until you turn it on, and only with authentication.
 POST /api/v1/jobs {project, kind} ──▶ testor's queue ──lease──▶ agent ──run.ps1──▶ the run
 ```
 
+- **One command joins a machine.** `task testor:join` prints a one-time code and the command
+  that makes any machine with PowerShell 7 an agent: a laptop, a server, a VM, the one you
+  develop on. It downloads the agent from testor and installs it as a service.
 - **No commands in the API.** A job names a project and a task; the agent's own `agent.json`
   says which command that is, and refuses anything else.
 - **Anywhere.** An agent on testor's machine writes its runs straight into testor's home; one

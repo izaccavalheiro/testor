@@ -49,7 +49,12 @@ function Remove-Service {
   if ($IsWindows) {
     if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false }
   } elseif ($IsMacOS) {
-    if (Test-Path $plist) { launchctl bootout "gui/$(id -u)/$label" 2>$null; Remove-Item $plist }
+    if (Test-Path $plist) {
+      launchctl bootout "gui/$(id -u)/$label" 2>$null
+      # bootout returns before the job is gone; a bootstrap before then fails (error 5).
+      for ($i = 0; $i -lt 40; $i++) { launchctl print "gui/$(id -u)/$label" *> $null; if ($LASTEXITCODE) { break }; Start-Sleep -Milliseconds 250 }
+      Remove-Item $plist
+    }
   } elseif (Test-Path $unit) {
     systemctl --user disable --now testor-agent.service 2>$null; Remove-Item $unit; systemctl --user daemon-reload
   }
@@ -169,7 +174,12 @@ if ($IsWindows) {
   <key>StandardErrorPath</key><string>$AgentHome/logs/launchd.log</string>
 </dict></plist>
 "@ | Set-Content -Encoding utf8NoBOM -LiteralPath $plist
-  launchctl bootstrap "gui/$(id -u)" $plist
+  for ($try = 1; $true; $try++) {
+    launchctl bootstrap "gui/$(id -u)" $plist
+    if (-not $LASTEXITCODE) { break }
+    if ($try -ge 5) { throw "launchd did not load $plist (launchctl bootstrap gui/$(id -u) $plist)" }
+    Start-Sleep -Seconds 2
+  }
   "service: launchd agent $label (while $env:USER is logged in)"
 } else {
   $null = New-Item -ItemType Directory -Force (Split-Path $unit)
@@ -189,6 +199,7 @@ WantedBy=default.target
 "@ | Set-Content -Encoding utf8NoBOM -LiteralPath $unit
   systemctl --user daemon-reload
   systemctl --user enable --now testor-agent.service
+  if ($LASTEXITCODE) { throw "systemd did not start testor-agent.service (systemctl --user status testor-agent)" }
   # Without lingering, user services stop at logout and do not start at boot.
   loginctl enable-linger $env:USER 2>$null
   "service: systemd user unit testor-agent.service"
