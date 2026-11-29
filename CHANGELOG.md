@@ -29,10 +29,10 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 - **Selections reach string commands.** The agent wrapped its list of passes twice, so a command
   given as a string (not `argv`) got no `TESTOR_SELECT_FILES` or `TESTOR_SELECT_NAMES` and ran
   everything, and an affected-then-all job ran its two passes as one.
-- **testor's Windows task runs above normal priority** (3). A scheduled task's default is below
-  normal (7), so tests on the same machine starved the server: its answers to agents and clients
-  timed out (500s, cancelled jobs) whenever the runner was busy. Reinstall (`task testor:deploy`)
-  to apply it.
+- **testor no longer runs below normal priority on Windows.** A scheduled task's default
+  priority (7) made the server below normal, so tests on the same machine starved it: its answers
+  to agents and clients timed out (500s, cancelled jobs) whenever the runner was busy. The task is
+  now registered at 3, and the server runs at normal. Reinstall (`task testor:deploy`) to apply it.
 
 ## 0.18.0 - 2026-11-29
 
