@@ -205,7 +205,9 @@ defmodule Testor.Jobs do
 
   # A result the cache holds for this job (Testor.ResultCache): the job is answered with it.
   defp cached(%{"snapshot" => _} = params, %{"snapshot" => _} = source) do
+    # Labels that are not a list are not looked up: the job is turned down later, a bad request.
     with false <- params["cache"] == false or params["clean"] == true or params["watch"] == true,
+         true <- is_list(params["labels"] || []),
          {:ok, select} <- Testor.Select.check(params["select"]),
          probe = %{
            "snapshot" => source["snapshot"],

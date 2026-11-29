@@ -28,6 +28,9 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 - **A deploy on Windows could fail and leave testor stopped** ("access denied" on
   `beam.smp.dll`): the installer deleted the old release while its VM was still ending. It now
   also stops any process run from the release's files and tries the delete again for 30 s.
+- **`testor run --labels macos` failed with a 500**: with one label, the client sent it as a
+  string, which crashed the result cache's lookup of a snapshot job. The client now sends a list,
+  and a job whose labels are not one is turned down (400) as before.
 
 ## 0.17.0 - 2026-11-29
 
