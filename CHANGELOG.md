@@ -29,8 +29,18 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
   "on its own". Agents do the same with their job workspaces: `cleanup` in agent.json
   (`everyHours` 24, `idleDays` 3; `false` keeps them).
 
+- **Machines join as agents with one command.** `task testor:join` (or
+  `POST /api/v1/agents/codes`) makes a one-time code; `agent-install.ps1`, served by testor,
+  trades it for an agent user and token, downloads the agent's scripts from testor (checked by
+  SHA-256; releases carry them), writes agent.json and installs the service on Windows, Linux
+  or macOS. Agents renew their token before it expires.
+- **Space cleanup per machine** from the Maintenance page: one agent, testor's machine, or all.
+
 ### Changed
 
+- **Overload handoff is on by default** at 70% CPU (30% left); `"overload": null` turns it off.
+- The workstation tasks (`testor.yml`, `remote.yml`) send their script as a file and run it
+  with `pwsh -File`: antivirus software refused SSH commands that decode a script from base64.
 - **The runs page is in tabs**: Overview (running now, the last day, each machine's load, a
   word when jobs wait), Queue, Latest, History and Storage, each with its address
   (`#/runs/history`). Only the tab on screen is drawn and the queue is fetched only while it

@@ -55,7 +55,8 @@ deleted on its own. Turn it off with:
 { "maintenance": { "autoCleanHours": 0 } }
 ```
 
-Agents clean their own workspaces the same way: see [jobs and agents](jobs-and-agents.md) (`cleanup` in `agent.json`).
+The page's **Machines** list cleans up now, on one machine (testor's or an agent's) or all of
+them. Agents clean their own workspaces the same way: see [jobs and agents](jobs-and-agents.md) (`cleanup` in `agent.json`).
 
 ## Safety rules
 

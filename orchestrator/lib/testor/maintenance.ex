@@ -34,6 +34,8 @@ defmodule Testor.Maintenance do
   @day 86_400
   @first_auto :timer.minutes(10)
   @auto_retry :timer.minutes(10)
+  # "Clean up" now spares what was used in the last 10 minutes (an upload in progress, say).
+  @recent_days 10 / 1440
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -42,6 +44,13 @@ defmodule Testor.Maintenance do
 
   @doc "Starts a scan unless one or a cleaning is in progress; returns the state."
   def scan, do: GenServer.call(__MODULE__, :scan)
+
+  @doc """
+  Deletes, now, every project snapshot not used for #{10} minutes whose project is not running
+  (the dashboard's "Clean up" for testor's machine): `{:ok, state}`, or `{:error, :busy}` while
+  a scan or a cleaning is in progress.
+  """
+  def clean_now(by), do: GenServer.call(__MODULE__, {:clean_now, by})
 
   @doc "Starts cleaning targets of the scan `scan_id`: `{:ok, state}` or `{:error, reason}`."
   def clean(scan_id, ids), do: GenServer.call(__MODULE__, {:clean, scan_id, ids})
@@ -61,6 +70,13 @@ defmodule Testor.Maintenance do
     state = start_scan(state)
     {:reply, public(state), state}
   end
+
+  def handle_call({:clean_now, by}, _from, %{doing: nil} = state) do
+    state = clean_snapshots(state, Map.put(settings(), "snapshotIdleDays", @recent_days), %{"by" => by})
+    {:reply, {:ok, public(state)}, state}
+  end
+
+  def handle_call({:clean_now, _by}, _from, state), do: {:reply, {:error, :busy}, state}
 
   def handle_call({:clean, scan_id, ids}, _from, state) do
     unknown = Enum.reject(ids, &Map.has_key?(state.plans, &1))
@@ -103,26 +119,7 @@ defmodule Testor.Maintenance do
       Process.send_after(self(), :auto_try, @auto_retry)
       {:noreply, state}
     else
-      settings = settings()
-
-      task =
-        Task.Supervisor.async_nolink(Testor.TaskSupervisor, fn ->
-          # Only the snapshots are looked at: measuring the caches and temp is not needed here.
-          places = places(OS.family(), &System.get_env/1, System.user_home!(), System.tmp_dir())
-
-          idle =
-            for t <- snapshots(Store.all(), settings, System.os_time(:second), places), t["suggested"], do: t
-
-          if idle != [],
-            do: Logger.info("maintenance: cleaning on its own #{Enum.map_join(idle, ", ", & &1["id"])}")
-
-          idle
-          |> Map.new(&{&1["id"], &1.remove})
-          |> remove(Map.new(idle, &{&1["id"], &1["bytes"]}))
-          |> Map.put("auto", true)
-        end)
-
-      {:noreply, publish(%{state | task: task.ref, doing: :clean, error: nil})}
+      {:noreply, clean_snapshots(state, settings(), %{"auto" => true})}
     end
   end
 
@@ -142,7 +139,7 @@ defmodule Testor.Maintenance do
         state = %{state | doing: nil, last_clean: result, scan: nil, plans: %{}}
         # What the scan showed is gone: measure again, after a cleaning someone chose. One on its
         # own leaves the next scan to whoever looks (measuring every cache takes a while).
-        {:noreply, if(result["auto"], do: publish(state), else: start_scan(state))}
+        {:noreply, if(result["auto"] || result["by"], do: publish(state), else: start_scan(state))}
     end
   end
 
@@ -179,6 +176,28 @@ defmodule Testor.Maintenance do
   end
 
   defp settings, do: Config.retention()["maintenance"]
+
+  # The project snapshots idle for settings' snapshotIdleDays, deleted in a task; `mark` goes
+  # into the result (the last cleaning).
+  defp clean_snapshots(state, settings, mark) do
+    task =
+      Task.Supervisor.async_nolink(Testor.TaskSupervisor, fn ->
+        # Only the snapshots are looked at: measuring the caches and temp is not needed here.
+        places = places(OS.family(), &System.get_env/1, System.user_home!(), System.tmp_dir())
+
+        idle =
+          for t <- snapshots(Store.all(), settings, System.os_time(:second), places), t["suggested"], do: t
+
+        if idle != [], do: Logger.info("maintenance: cleaning #{Enum.map_join(idle, ", ", & &1["id"])}")
+
+        idle
+        |> Map.new(&{&1["id"], &1.remove})
+        |> remove(Map.new(idle, &{&1["id"], &1["bytes"]}))
+        |> Map.merge(mark)
+      end)
+
+    publish(%{state | task: task.ref, doing: :clean, error: nil})
+  end
 
   defp busy? do
     Enum.any?(Store.all(), &(&1["status"] == "running")) or Sessions.list() != []

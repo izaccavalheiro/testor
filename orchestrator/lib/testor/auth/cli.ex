@@ -12,6 +12,7 @@ defmodule Testor.Auth.CLI do
       bin/testor eval 'Testor.Auth.CLI.revoke("ada")'          # her tokens issued until now stop working
       bin/testor eval 'Testor.Auth.CLI.token("ada", 30)'       # prints a token valid 30 days
       bin/testor eval 'Testor.Auth.CLI.token("ada", 30, "read")'
+      bin/testor eval 'Testor.Auth.CLI.join("http://runner:6767", 24)'  # a join code for an agent's machine
       bin/testor eval 'Testor.Auth.CLI.roll_token_key()'       # new token key, the old one verifies its tokens
       bin/testor eval 'Testor.Auth.CLI.roll_job_token_key()'   # new key for jobs' identity tokens
       bin/testor eval 'Testor.Auth.CLI.rotate_key()'           # revokes every token and file link
@@ -170,6 +171,24 @@ defmodule Testor.Auth.CLI do
     end
   end
 
+  @doc """
+  Prints a one-time join code valid `hours` and the command that joins a machine to the testor
+  at `url` as an agent (`Testor.Enroll`, runner/agent-install.ps1).
+  """
+  def join(url, hours) do
+    case Testor.Enroll.create("cli", hours) do
+      {:ok, made} ->
+        IO.puts("join code, valid until #{made["expiresAt"]} and for one machine:\n  #{made["code"]}\n")
+
+        IO.puts(
+          "on the machine, in PowerShell 7:\n  #{Testor.Web.ApiV1.install_command(String.trim_trailing(url, "/"), made["code"])}"
+        )
+
+      {:error, message} ->
+        fail(message)
+    end
+  end
+
   @doc "Replaces every key: every token and every file link stops working (a key leaked)."
   def rotate_key do
     token_keys = token_keys_file!()
@@ -222,15 +241,7 @@ defmodule Testor.Auth.CLI do
   end
 
   # Reads, changes and writes auth.json (replacing it in one rename, readable by its owner only).
-  defp update(fun) do
-    path = Auth.auth_file()
-    raw = Auth.read_raw() |> fun.()
-    File.mkdir_p!(Path.dirname(path))
-    tmp = path <> ".tmp"
-    File.write!(tmp, [:json.format(raw), "\n"])
-    _ = File.chmod(tmp, 0o600)
-    File.rename!(tmp, path)
-  end
+  defp update(fun), do: Auth.update_raw(fun)
 
   defp read_password do
     case System.get_env("TESTOR_PASSWORD") do

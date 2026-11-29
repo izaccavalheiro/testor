@@ -356,9 +356,12 @@ tasks:
     cmds:
       - cmd: 'echo "[{{.RUNNER}}] {{.LABEL | default "script" | replace "\"" "''" | replace "\n" " " | trunc 200}}"'
         silent: true
-      # The prelude and the script travel base64-encoded inside single quotes, which both a POSIX
-      # shell and PowerShell (whichever is the runner's login shell) pass on as they are.
+      # The prelude and the script go as a file (scp, into the runner user's home), which runs
+      # with -File and deletes itself first: antivirus software (Avast, Defender) may refuse a
+      # command line that decodes base64 into a script block and runs it.
       - cmd: >-
-          {{if .STDIN}}{{.STDIN}} | {{end}}ssh {{.RUNNER}}
-          "pwsh -NoProfile -NonInteractive -Command '&([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\"{{b64enc (print ._PRELUDE .SCRIPT)}}\"))))'"{{if .OUT}} {{.OUT}}{{end}}
+          tmp="$(mktemp)" && name="testor-task-$$-$RANDOM.ps1" &&
+          printf '%s' '{{b64enc (print "Remove-Item -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue\n" ._PRELUDE .SCRIPT)}}' | base64 -d > "$tmp" &&
+          scp -q "$tmp" "{{.RUNNER}}:$name" && rm -f "$tmp" &&
+          {{if .STDIN}}{{.STDIN}} | {{end}}ssh {{.RUNNER}} "pwsh -NoProfile -NonInteractive -File $name"{{if .OUT}} {{.OUT}}{{end}}
         silent: true

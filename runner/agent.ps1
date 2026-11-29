@@ -637,21 +637,54 @@ function Clear-Cas {
 # Workspaces unused for cleanup.idleDays, once every cleanup.everyHours (see $cleanup). A job's
 # workspace is marked used when it starts (Invoke-Job); only workspaces a job makes again go: a
 # project's snapshot or clone in <home>/workspaces, not a workspace of its own nor an unknown one.
-function Clear-Workspaces {
-  if (-not $cleanup -or [DateTime]::UtcNow -lt $script:nextCleanup) { return }
-  $script:nextCleanup = [DateTime]::UtcNow.AddHours($cleanup.everyHours)
+# -Now (the dashboard's "Clean up", asked through /agent/commands): every such workspace, whatever
+# its age, at once, and the answer goes back to testor.
+function Clear-Workspaces([switch]$Now) {
+  if (-not $Now -and (-not $cleanup -or [DateTime]::UtcNow -lt $script:nextCleanup)) { return }
+  if (-not $Now) { $script:nextCleanup = [DateTime]::UtcNow.AddHours($cleanup.everyHours) }
   $root = Join-Path $home_ "workspaces"
-  if (-not (Test-Path -LiteralPath $root)) { return }
-  $old = [DateTime]::UtcNow.AddDays(-$cleanup.idleDays)
-  foreach ($dir in @(Get-ChildItem -LiteralPath $root -Directory)) {
+  $old = if ($Now) { [DateTime]::UtcNow } else { [DateTime]::UtcNow.AddDays(-$cleanup.idleDays) }
+  $removed = [Collections.Generic.List[string]]::new(); $errors = [Collections.Generic.List[string]]::new(); $freed = 0L
+  foreach ($dir in @(if (Test-Path -LiteralPath $root) { Get-ChildItem -LiteralPath $root -Directory })) {
     $project = $projects[($dir.Name -split "@")[0]]
     if (-not $project -or $project.workspace -or -not ($project.snapshots -eq $true -or $project.repository)) { continue }
     if ($dir.LastWriteTimeUtc -ge $old) { continue }
+    $bytes = [long](Get-ChildItem -LiteralPath $dir.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
     try {
       Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+      $removed.Add($dir.Name); $freed += $bytes
       Log "cleanup: removed workspace $($dir.Name), unused since $($dir.LastWriteTimeUtc.ToString('yyyy-MM-dd'))"
-    } catch { Log "cleanup: could not remove $($dir.FullName): $($_.Exception.Message)" }
+    } catch { $errors.Add("$($dir.Name): $($_.Exception.Message)"); Log "cleanup: could not remove $($dir.FullName): $($_.Exception.Message)" }
   }
+  if ($Now) {
+    try { $null = Call "/agent/cleanup" @{ removed = $removed.ToArray(); freed = $freed; errors = $errors.ToArray() } } catch { Log "cleanup: testor did not take the answer: $($_.Exception.Message)" }
+  }
+}
+
+# The token from tokenFile is renewed (POST /agent/token) once fewer than 7 days are left,
+# checked daily, so an agent that joined (agent-install.ps1) never stops on an expired token.
+$tokenPath = if (-not $env:TESTOR_AGENT_TOKEN -and $settings.tokenFile) { [IO.Path]::Combine((Split-Path -Parent (Resolve-Path $Config)), (Expand $settings.tokenFile)) } else { $null }
+$nextRenewal = [DateTime]::UtcNow
+function Update-Token {
+  if (-not $tokenPath -or [DateTime]::UtcNow -lt $script:nextRenewal) { return }
+  $script:nextRenewal = [DateTime]::UtcNow.AddDays(1)
+  try {
+    $claims = [Text.Encoding]::UTF8.GetString((ConvertFrom-Base64Url ($token -split "\.")[1])) | ConvertFrom-Json
+    if ([long]$claims.exp - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -gt 7 * 86400) { return }
+    $new = Call "/agent/token" @{}
+    Set-Content -NoNewline -LiteralPath $tokenPath -Value $new.token
+    $script:token = $new.token
+    Log "token renewed: valid $([math]::Round($new.expiresIn / 86400)) days"
+  } catch { Log "token: not renewed: $($_.Exception.Message)" }
+}
+
+# What the dashboard asked (testor's /agent/commands), checked every 30 s while no job runs.
+$nextCommands = [DateTime]::UtcNow
+function Invoke-Commands {
+  if ([DateTime]::UtcNow -lt $script:nextCommands) { return }
+  $script:nextCommands = [DateTime]::UtcNow.AddSeconds(30)
+  try { $asked = Invoke-RestMethod -Uri "$base/api/v1/agent/commands" -Headers @{ Authorization = "Bearer $token" } -SkipCertificateCheck:$skipCert -TimeoutSec 15 } catch { return }
+  if ($asked.cleanup -eq $true) { Log "cleanup: asked from the dashboard"; Clear-Workspaces -Now }
 }
 
 # The command's state paths from testor, for the branch (else the default branch's).
@@ -1205,7 +1238,7 @@ if ($slots -gt 1) {
       exit 0
     }
     if ($children.Count -ge $slots) { Start-Sleep -Milliseconds 500; continue }
-    if (-not $children.Count) { Clear-Workspaces }
+    if (-not $children.Count) { Clear-Workspaces; Invoke-Commands; Update-Token }
     try {
       $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); standby = $standby; wait = $(if ($children.Count) { 2 } else { $Wait }); key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = $slots; busy = $children.Count }
     } catch { Log "testor did not answer: $($_.Exception.Message)"; Start-Sleep -Seconds 5; continue }
@@ -1229,6 +1262,8 @@ if ($slots -gt 1) {
 }
 do {
   Clear-Workspaces
+  Invoke-Commands
+  Update-Token
   try {
     $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); standby = $standby; wait = $Wait; key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = 1; busy = 0 }
     if ($job) { Invoke-Job $job }

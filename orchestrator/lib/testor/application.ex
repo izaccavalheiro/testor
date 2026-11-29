@@ -42,6 +42,7 @@ defmodule Testor.Application do
         Testor.Device,
         # Device stats agents send from their machines (runner/device.ps1).
         Testor.Nodes,
+        Testor.AgentCommands,
         Testor.Maintenance,
         Testor.Audit,
         # Certificates from ACME (tls.acme in config.json): the renewer, and the plain-HTTP

@@ -252,6 +252,45 @@ defmodule Testor.Web.OpenAPI do
         "get" =>
           op("snapshots", "A state file of the branch, else of state.defaultBranch", %{"type" => "string"})
       },
+      "/agents/codes" => %{
+        "post" =>
+          op(
+            "agents",
+            "A one-time join code for a machine, and the command that joins it (scope maintain)",
+            %{"type" => "object"}
+          )
+      },
+      "/enroll" => %{
+        "post" =>
+          op("agents", "Trades a join code for an agent user and its token (no credentials)", %{
+            "type" => "object"
+          })
+      },
+      "/agents/cleanup" => %{
+        "get" =>
+          op("agents", "Each agent's last cleanup request and answer, and testor's own", %{"type" => "object"}),
+        "post" =>
+          op("agents", "Clean up space on an agent, testor's machine or all (scope maintain)", %{
+            "type" => "object"
+          })
+      },
+      "/agent/commands" => %{
+        "get" =>
+          op("agents", "What the dashboard asked this agent to do (scope agent)", %{"type" => "object"})
+      },
+      "/agent/cleanup" => %{
+        "post" => op("agents", "An agent's answer to a cleanup (scope agent)", %{"type" => "object"})
+      },
+      "/agent/token" => %{
+        "post" => op("agents", "The agent's next token (scope agent)", %{"type" => "object"})
+      },
+      "/agent/scripts" => %{
+        "get" => op("agents", "The agent's scripts and their SHA-256 (scope agent)", %{"type" => "object"})
+      },
+      "/agent/scripts/{name}" => %{
+        "parameters" => [path_param("name")],
+        "get" => op("agents", "One of the agent's scripts (scope agent)", %{"type" => "string"}, text: true)
+      },
       "/agent/projects/{project}/snapshots/{id}" => %{
         "parameters" => [project_param(), path_param("id")],
         "get" => op("agents", "A snapshot's manifest (scope agent)", %{"type" => "object"})

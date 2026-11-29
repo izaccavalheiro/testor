@@ -92,6 +92,35 @@ An agent on testor's own machine writes its runs straight into testor's home. An
 
 ## Agents on other machines
 
+### Joining a machine
+
+Any machine with PowerShell 7 joins with one command: a laptop, a server, a VM, the machine you
+develop on, or testor's own. On testor's machine (or any admin's), make a one-time code:
+
+```sh
+task testor:join            # or the API: POST /api/v1/agents/codes {"hours": 24} (scope maintain)
+```
+
+It prints the code (valid 24 hours and for one machine) and the command to run there:
+
+```powershell
+pwsh -NoProfile -Command "irm http://testor:6767/agent-install.ps1 -OutFile agent-install.ps1; ./agent-install.ps1 -Server http://testor:6767 -Code <code>"
+```
+
+`agent-install.ps1` trades the code for an agent user of the machine's own (`<host>-agent`, or
+`-Name`) and its token, downloads `run.ps1`, `agent.ps1` and `device.ps1` from testor (checked
+against the SHA-256 testor lists), writes `~/testor-agent/agent.json` (labels: the OS, the
+architecture and `-Labels`; `-Standby` for an overflow machine) and installs a service that
+keeps the agent running: the scheduled task "Testor Agent" on Windows, the systemd user unit
+`testor-agent.service` on Linux, the launchd agent `dev.testor.agent` on macOS (`-NoService` for
+a container or a supervisor of your own). Run it again with a new code to update the scripts;
+`-Uninstall` removes the service. The agent renews its token a week before it expires.
+
+Add the projects the machine may run to its `agent.json` (below): an agent only runs commands
+its own configuration lists.
+
+### By hand
+
 Give the agent a home of its own (a folder holding `run.ps1`: download it with `agent.ps1` and
 `device.ps1`, and on Windows `sysinfo.ps1`, from a release, checking them against `SHA256SUMS`)
 and `"upload": true`:
@@ -136,11 +165,12 @@ the agent's user at its first lease: give every agent a user of its own (see
 
 ### Overloaded machines
 
-With `execution.overload` in `config.json`, an agent whose machine is overloaded leaves its next
-job to another agent:
+An agent whose machine is overloaded leaves its next job to another agent. By default that is a
+CPU averaging 70% or more over a minute, so 30% stays free; change it, or add a memory limit, in
+`config.json` (`"overload": null` turns it off):
 
 ```json
-{ "execution": { "enabled": true, "overload": { "cpu": 80, "memory": 90, "seconds": 60, "maxWaitSeconds": 900 } } }
+{ "execution": { "enabled": true, "overload": { "cpu": 70, "memory": 90, "seconds": 60, "maxWaitSeconds": 900 } } }
 ```
 
 A machine is overloaded when, over the last `seconds` (60), its CPU averaged `cpu` percent or
@@ -168,6 +198,11 @@ standby one, the main one runs everything until it is overloaded or busy, and th
 picks up the rest.
 
 ### Cleaning up workspaces
+
+From the dashboard's **Maintenance** page, **Machines** asks one agent, testor's own machine
+(its project snapshots not used for 10 minutes), or all of them to clean up now; an agent does
+it at its next idle moment (it asks `GET /api/v1/agent/commands` every 30 s) and reports what it
+removed and freed (`POST /api/v1/agents/cleanup`, scope maintain).
 
 Each job's snapshot (or clone) stays in `<home>/workspaces/<project>[@<worktree>]` with its
 dependencies, ready for the next job. An agent deletes the ones no job used for
