@@ -7,6 +7,14 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+### Fixed
+
+- **A job's branch ran at the clone's stale commit**: the agent fetched, then checked out
+  `ref` as given, so `main` named the workspace's local branch, which stays where the clone
+  left it, and a job ran old code. A ref is now resolved after the fetch: a branch as its
+  remote has it (`origin` first), else the ref itself (a tag, a commit, `origin/main`); the
+  same commit serves an isolated worktree. `scripts/smoke.ps1` checks it.
+
 ## 0.16.1 - 2026-11-27
 
 ### Fixed
