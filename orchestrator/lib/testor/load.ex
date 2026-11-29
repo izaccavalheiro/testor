@@ -46,7 +46,10 @@ defmodule Testor.Load do
       nil ->
         local = Views.host() |> String.downcase()
 
-        if is_binary(instance) and String.downcase(instance) == local,
+        # The lease names it <agent>/<host>: the host is what counts.
+        host = if is_binary(instance), do: instance |> String.split("/") |> List.last() |> String.downcase()
+
+        if host == local,
           do: Device.snapshot()["history"],
           else: []
     end

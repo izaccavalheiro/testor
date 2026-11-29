@@ -96,11 +96,19 @@ defmodule Testor.LoadTest do
       assert from == %{"agent" => "busy", "cpu" => 97.0, "memory" => 10.0}
     end
 
-    test "with no idle agent able to take it, the overloaded agent takes the job itself" do
+    test "with every agent able to take it overloaded, the job waits in the queue, then is taken after all" do
       busy("busy", 97)
       %{"id" => id} = job()
+      assert Jobs.lease("busy", [], any()) == :none
+
+      assert [%{"id" => ^id, "waiting" => "every agent able to run it is overloaded (busy too)"}] =
+               Jobs.queue()["jobs"]
+
+      config(%{"cpu" => 85, "maxWaitSeconds" => 0})
       assert {:ok, %{"id" => ^id, "agent" => "busy"} = taken} = Jobs.lease("busy", [], any())
       refute Map.has_key?(taken, "offloadedFrom")
+      assert [%{"status" => "leased"} = leased] = Jobs.queue()["jobs"]
+      refute Map.has_key?(leased, "waiting")
     end
 
     test "an idle agent that is overloaded too, lacks the labels or the project, is no way out" do
@@ -110,6 +118,8 @@ defmodule Testor.LoadTest do
       assert Jobs.lease("no-gpu", [], any()) == :none
       assert Jobs.lease("other-projects", ["gpu"], any(), nil, projects: ["web"]) == :none
       %{"id" => id} = job("app", ["gpu"])
+      assert Jobs.lease("busy", ["gpu"], any()) == :none
+      config(%{"cpu" => 85, "maxWaitSeconds" => 0})
       assert {:ok, %{"id" => ^id, "agent" => "busy"}} = Jobs.lease("busy", ["gpu"], any())
     end
 
@@ -118,8 +128,11 @@ defmodule Testor.LoadTest do
       assert Jobs.lease("anything", [], any()) == :none
       %{"id" => id} = job()
       assert Jobs.lease("busy", [], any()) == :none
-      # The idle agent went away; the busy one takes the job back after all.
+      assert [%{"waiting" => "passed on by busy, which is overloaded"}] = Jobs.queue()["jobs"]
+      # The idle agent went away; the busy one takes the job back once it waited long enough.
       :ets.delete(:testor_jobs_warm, {:seen, "anything"})
+      :ets.delete(:testor_jobs_warm, {:offload, id})
+      config(%{"cpu" => 85, "maxWaitSeconds" => 0})
       assert {:ok, %{"id" => ^id, "agent" => "busy"} = taken} = Jobs.lease("busy", [], any())
       refute Map.has_key?(taken, "offloadedFrom")
     end
@@ -139,6 +152,38 @@ defmodule Testor.LoadTest do
 
       assert {:ok, %{"id" => ^id, "agent" => "spare", "offloadedFrom" => %{"agent" => "busy"}}} =
                Jobs.lease("spare", [], any(), nil, standby: true, projects: ["app"])
+    end
+
+    test "the queue lists the agents seen lately with their load, and a job waiting for a free one" do
+      busy("busy", 97)
+      Jobs.seen("busy", ["windows"], 2, 1)
+      Jobs.seen("quiet", [], 1, 0)
+      assert Jobs.lease("busy", ["windows"], any()) == :none
+      %{"id" => id} = job("app", ["mac"])
+
+      assert %{"jobs" => [%{"id" => ^id} = waiting], "agents" => [busy, quiet]} = Jobs.queue()
+      refute Map.has_key?(waiting, "waiting")
+
+      assert %{"name" => "busy", "overloaded" => true, "slots" => 2, "busy" => 1, "load" => %{"cpu" => 97.0}} =
+               busy
+
+      assert %{"name" => "quiet", "overloaded" => false, "load" => nil} = quiet
+    end
+
+    test "the dashboard and the API serve the queue" do
+      job()
+      opts = Testor.Web.Router.init([])
+
+      for path <- ["/api/queue", "/api/v1/queue"] do
+        conn = Plug.Test.conn(:get, path) |> Testor.Web.Router.call(opts)
+        assert %{status: 200} = conn
+        assert %{"jobs" => [%{"project" => "app"}], "agents" => _} = JSON.decode!(conn.resp_body)
+      end
+    end
+
+    test "an agent on testor's machine is named <agent>/<host> in a lease" do
+      config(%{"cpu" => 101})
+      assert {false, %{}} = Load.check("local-agent", "local-agent/" <> Views.host())
     end
 
     test "off: an overloaded machine takes its jobs as before" do

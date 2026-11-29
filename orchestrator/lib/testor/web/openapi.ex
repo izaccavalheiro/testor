@@ -486,6 +486,14 @@ defmodule Testor.Web.OpenAPI do
       "/device" => %{
         "get" => op("runner", "Device stats: static facts, latest sample, history", %{"type" => "object"})
       },
+      "/queue" => %{
+        "get" =>
+          op(
+            "jobs",
+            "The queue now: jobs queued (with why one waits), leased and running, and the agents seen in the last minute with their load",
+            %{"type" => "object"}
+          )
+      },
       "/nodes" => %{
         "get" =>
           op(

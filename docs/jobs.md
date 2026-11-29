@@ -140,7 +140,7 @@ With `execution.overload` in `config.json`, an agent whose machine is overloaded
 job to another agent:
 
 ```json
-{ "execution": { "enabled": true, "overload": { "cpu": 85, "memory": 90, "seconds": 60 } } }
+{ "execution": { "enabled": true, "overload": { "cpu": 80, "memory": 90, "seconds": 60, "maxWaitSeconds": 900 } } }
 ```
 
 A machine is overloaded when, over the last `seconds` (60), its CPU averaged `cpu` percent or
@@ -148,11 +148,16 @@ more, or its memory in use did `memory` percent or more (either may be left out)
 the ones the Device page draws: testor's own machine for an agent on it, the node's for an agent
 elsewhere (so that agent needs its [device reports](#nodes-the-agents-machines)).
 
-An overloaded agent passes a job over only while another agent waits for one (it asked within
-the last 5 s), is not overloaded itself, has the job's labels and runs its project (agents send
-the projects of their `agent.json` with each lease). Otherwise it takes the job: work never
-waits for a machine to calm down. The job taken elsewhere records `offloadedFrom`, the agent it
-was passed over by and that machine's load. A job meant for one kind of machine says so with
+An overloaded agent takes no new job. One that another agent can take goes there: an agent
+waiting for work (it asked within the last 5 s) that is not overloaded, has the job's labels and
+runs its project (agents send the projects of their `agent.json` with each lease); that job
+records `offloadedFrom`, the agent that passed it on and its load. When every agent able to run
+a job is overloaded, the job waits in the queue until one is not, for `maxWaitSeconds` (900) at
+most; then an overloaded agent takes it after all, so nothing waits forever.
+
+The dashboard's runs page shows the **Queue**: the agents seen in the last minute (idle, busy,
+overloaded, with their CPU and memory), the jobs waiting and why (passed on, or every agent
+overloaded), and the jobs leased or running and where. `GET /api/v1/queue` gives the same. A job meant for one kind of machine says so with
 labels (`"labels": ["windows"]`); without labels any agent with the project may take it. Brokers
 (`execution.queue`) choose agents themselves and do not offload.
 

@@ -10,14 +10,24 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 ### Added
 
 - **Overloaded machines pass their jobs on** (`execution.overload` in config.json: `cpu`,
-  `memory`, `seconds`). An agent whose machine averaged that much CPU or memory over the last
-  seconds (its device history: testor's own machine, or the node it reports) leaves its next job
-  to another agent that is waiting for one, not overloaded, and has the job's labels and project
-  (agents now send their projects with each lease). With no such agent it takes the job itself.
-  The job records `offloadedFrom`: the agent and its load.
+  `memory`, `seconds`, `maxWaitSeconds`). An agent whose machine averaged that much CPU or
+  memory over the last seconds (its device history: testor's own machine, or the node it
+  reports) takes no new job: it goes to another agent that is waiting for one, not overloaded,
+  and has the job's labels and project (agents now send their projects with each lease), and
+  records `offloadedFrom`. When every agent able to run it is overloaded, the job waits in the
+  queue until one is not, for `maxWaitSeconds` (900) at most.
+- **The queue on the dashboard**: the runs page's Queue shows the agents seen lately (idle, busy,
+  overloaded, their CPU and memory), the jobs waiting and why, and those running and where;
+  `GET /api/v1/queue`.
 - **Standby agents** (`"standby": true` in agent.json): an overflow agent that takes a job once
   it has waited `execution.standbySeconds` (5) or at once when an overloaded agent passed it on,
   so a main machine runs everything until it is overloaded or busy.
+
+### Fixed
+
+- **A deploy on Windows could fail and leave testor stopped** ("access denied" on
+  `beam.smp.dll`): the installer deleted the old release while its VM was still ending. It now
+  also stops any process run from the release's files and tries the delete again for 30 s.
 
 ## 0.17.0 - 2026-11-29
 

@@ -497,7 +497,7 @@ defmodule Testor.Jobs do
   def handle_call({:lease, agent, labels, allow, who, opts, {over, load}}, _from, state) do
     now = System.monotonic_time(:millisecond)
     :ets.insert(@warm, {{:seen, who}, now, labels})
-    :ets.insert(@warm, {{:load, who}, over})
+    :ets.insert(@warm, {{:load, who}, over, load})
     :ets.insert(@warm, {{:projects, who}, opts.projects})
 
     transact(state, :open, fn jobs ->
@@ -516,7 +516,7 @@ defmodule Testor.Jobs do
         )
         |> Enum.filter(&Enum.all?(&1["labels"], fn label -> label in labels end))
         |> Enum.reject(&warm_elsewhere?(&1, who, now))
-        |> Enum.reject(&(over and offload?(&1, who, now, load)))
+        |> Enum.reject(&(over and hold?(&1, who, now, load)))
         |> Enum.reject(&(opts.standby and not standby_may_take?(&1)))
         |> Enum.min_by(&order/1, fn -> nil end)
 
@@ -837,7 +837,7 @@ defmodule Testor.Jobs do
     other? =
       Enum.any?(:ets.match_object(@warm, {{:seen, :_}, :_, :_}), fn {{:seen, other}, seen, labels} ->
         other != who and now - seen < 5_000 and Enum.all?(job["labels"], &(&1 in labels)) and
-          :ets.lookup(@warm, {:load, other}) != [{{:load, other}, true}] and
+          not match?([{_, true, _}], :ets.lookup(@warm, {:load, other})) and
           case :ets.lookup(@warm, {:projects, other}) do
             [{_, projects}] when is_list(projects) -> job["project"] in projects
             _ -> true
@@ -847,6 +847,70 @@ defmodule Testor.Jobs do
     if other?, do: :ets.insert(@warm, {{:offload, job["id"]}, who, load})
     other?
   end
+
+  # An overloaded agent takes no new job: it waits for another agent that is not overloaded
+  # (passed on), or, when every agent able to run it is overloaded, in the queue until one is
+  # not, for overload.maxWaitSeconds (900) at most; then the overloaded agent takes it after all.
+  defp hold?(job, who, now, load) do
+    max_wait = (Testor.Load.settings()["maxWaitSeconds"] || 900) * 1000
+    {:ok, created, _} = DateTime.from_iso8601(job["createdAt"])
+
+    cond do
+      offload?(job, who, now, load) ->
+        true
+
+      DateTime.diff(DateTime.utc_now(), created, :millisecond) >= max_wait ->
+        :ets.delete(@warm, {:held, job["id"]})
+        false
+
+      true ->
+        :ets.insert(@warm, {{:held, job["id"]}, who, load})
+        true
+    end
+  end
+
+  @doc """
+  What the queue looks like now (the dashboard's Queue): the jobs not over (queued, leased,
+  running; why a queued one waits) and the agents seen in the last minute, with their load.
+  """
+  def queue do
+    now = System.os_time(:second)
+    jobs = list() |> Enum.filter(&(&1["status"] in ["queued" | @active])) |> Enum.take(200)
+
+    agents =
+      for {{:agent, who}, at, labels, slots, busy} <- :ets.tab2list(@warm), now - at <= 60 do
+        {over, load} =
+          case :ets.lookup(@warm, {:load, who}) do
+            [{_, over, load}] -> {over, load}
+            [] -> {false, nil}
+          end
+
+        %{
+          "name" => who,
+          "labels" => labels,
+          "slots" => slots,
+          "busy" => busy,
+          "seenAt" => at |> DateTime.from_unix!() |> DateTime.to_iso8601(),
+          "overloaded" => over,
+          "load" => load
+        }
+      end
+
+    %{"jobs" => Enum.map(jobs, &why/1), "agents" => Enum.sort_by(agents, & &1["name"])}
+  end
+
+  defp why(%{"status" => "queued", "id" => id} = job) do
+    reason =
+      case {:ets.lookup(@warm, {:held, id}), :ets.lookup(@warm, {:offload, id})} do
+        {_, [{_, from, _}]} -> "passed on by #{from}, which is overloaded"
+        {[{_, from, _}], _} -> "every agent able to run it is overloaded (#{from} too)"
+        _ -> nil
+      end
+
+    if reason, do: Map.put(job, "waiting", reason), else: job
+  end
+
+  defp why(job), do: job
 
   # A standby agent's job: one passed on by an overloaded agent, or one nobody took in time.
   defp standby_may_take?(job) do
@@ -859,6 +923,8 @@ defmodule Testor.Jobs do
   end
 
   defp offloaded(job, who) do
+    :ets.delete(@warm, {:held, job["id"]})
+
     case :ets.take(@warm, {:offload, job["id"]}) do
       [{_, from, load}] when from != who -> Map.put(job, "offloadedFrom", Map.put(load || %{}, "agent", from))
       _ -> job

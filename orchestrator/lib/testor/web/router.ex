@@ -119,6 +119,12 @@ defmodule Testor.Web.Router do
     json(conn, 200, Testor.Access.state(Views.state(), conn.assigns.principal))
   end
 
+  # The job queue: what waits (and why), what runs where, and the agents' load.
+  get "/api/queue" do
+    queue = Testor.Jobs.queue()
+    json(conn, 200, %{queue | "jobs" => Testor.Access.filter(queue["jobs"], conn.assigns[:principal])})
+  end
+
   get "/api/device" do
     json(conn, 200, Testor.Device.snapshot())
   end

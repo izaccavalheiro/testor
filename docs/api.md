@@ -65,6 +65,7 @@ curl -s -H "authorization: Bearer $TOKEN" "http://my-runner:6767/api/v1/runs/$ID
 | -------- | ----- | - |
 | `GET /api/v1/jobs?status=` | read | jobs, newest first |
 | `GET /api/v1/jobs/:id` | read | one job |
+| `GET /api/v1/queue` | read | `{jobs, agents}`: jobs queued (`waiting`: why), leased and running; agents seen in the last minute with `labels`, `slots`, `busy`, `overloaded`, `load` |
 | `GET /api/v1/approvals?status=` | read | what AI agents asked to do and a person must approve ([approvals](mcp.md#approvals)) |
 | `GET /api/v1/approvals/:id` | read | one, with the tool's result once done |
 | `POST /api/v1/approvals/:id/approve`, `/deny` | the tool's scope on its project | decide; not by the user who asked |

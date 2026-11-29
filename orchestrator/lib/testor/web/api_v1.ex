@@ -295,6 +295,11 @@ defmodule Testor.Web.ApiV1 do
     json(conn, 200, Device.snapshot())
   end
 
+  get "/queue" do
+    queue = Testor.Jobs.queue()
+    json(conn, 200, %{queue | "jobs" => Testor.Access.filter(queue["jobs"], conn.assigns[:principal])})
+  end
+
   # The machines runs happen on: testor's own (`local`) and those agents report from.
   get "/nodes" do
     local = Device.snapshot()
