@@ -7,6 +7,15 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+### Added
+
+- **Overloaded machines pass their jobs on** (`execution.overload` in config.json: `cpu`,
+  `memory`, `seconds`). An agent whose machine averaged that much CPU or memory over the last
+  seconds (its device history: testor's own machine, or the node it reports) leaves its next job
+  to another agent that is waiting for one, not overloaded, and has the job's labels and project
+  (agents now send their projects with each lease). With no such agent it takes the job itself.
+  The job records `offloadedFrom`: the agent and its load.
+
 ## 0.17.0 - 2026-11-29
 
 ### Added

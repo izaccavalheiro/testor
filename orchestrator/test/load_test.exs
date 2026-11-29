@@ -1,0 +1,129 @@
+defmodule Testor.LoadTest do
+  @moduledoc "An overloaded agent's machine leaves its next job to an idle agent elsewhere (execution.overload)."
+  use ExUnit.Case, async: false
+  alias Testor.{Config, Jobs, Load, Nodes, Views}
+
+  @config Path.join(Config.data_dir(), "config.json")
+
+  setup do
+    Jobs.reset()
+    Nodes.reset()
+    config(%{"cpu" => 85, "memory" => 90, "seconds" => 60})
+
+    on_exit(fn ->
+      File.rm(@config)
+      Jobs.reset()
+      Nodes.reset()
+    end)
+
+    :ok
+  end
+
+  defp any, do: fn _project -> true end
+
+  defp config(overload),
+    do: File.write!(@config, JSON.encode!(%{"execution" => %{"enabled" => true, "overload" => overload}}))
+
+  defp now(offset \\ 0), do: DateTime.utc_now() |> DateTime.add(offset, :second) |> DateTime.to_iso8601()
+
+  # A node's machine at `cpu` percent and `used` percent of its memory, sampled `ago` seconds back.
+  defp busy(node, cpu, used \\ 10, ago \\ 0) do
+    Nodes.report(node, %{
+      "static" => %{"memory" => %{"total" => 100}},
+      "sample" => %{"at" => now(-ago), "cpu" => cpu, "memory" => %{"available" => 100 - used}}
+    })
+  end
+
+  defp job(project \\ "app", labels \\ []) do
+    {:ok, job} = Jobs.enqueue(%{"project" => project, "kind" => "test", "labels" => labels}, "ada")
+    job
+  end
+
+  describe "settings and checks" do
+    test "off until execution.overload names a CPU or memory limit" do
+      config(nil)
+      assert Load.settings() == nil
+      assert Load.check("a", nil) == {false, nil}
+      config(%{"cpu" => 0, "memory" => "high"})
+      assert Load.settings() == nil
+      config(%{"memory" => 90})
+      assert %{"memory" => 90} = Load.settings()
+    end
+
+    test "the average of the last seconds decides; older points and points without a time do not count" do
+      busy("box", 95)
+      busy("box", 85)
+      assert Load.check("box", nil) == {true, %{"cpu" => 90.0, "memory" => 10.0}}
+
+      Nodes.reset()
+      busy("box", 99, 10, 120)
+      assert Load.check("box", nil) == {false, %{"cpu" => nil, "memory" => nil}}
+
+      assert Load.average([%{"t" => "not a time", "cpu" => 99}, %{"cpu" => 99}], 60) ==
+               %{"cpu" => nil, "memory" => nil}
+    end
+
+    test "memory alone can overload a machine" do
+      busy("box", 5, 95)
+      assert {true, %{"memory" => 95.0}} = Load.check("box", nil)
+    end
+
+    test "an agent on testor's own machine is judged by testor's device history" do
+      # The machine running the tests is real: a limit it cannot reach.
+      config(%{"cpu" => 101})
+      assert {false, %{}} = Load.check("local-agent", String.upcase(Views.host()))
+      assert {false, %{"cpu" => nil}} = Load.check("elsewhere", "some-other-host")
+    end
+  end
+
+  describe "leasing" do
+    test "an overloaded agent leaves the job to an idle one, which records where it came from" do
+      busy("busy", 97)
+      assert Jobs.lease("idle", [], any(), nil, ["app"]) == :none
+      %{"id" => id} = job()
+
+      assert Jobs.lease("busy", [], any(), nil, ["app"]) == :none
+
+      assert {:ok, %{"id" => ^id, "agent" => "idle", "offloadedFrom" => from}} =
+               Jobs.lease("idle", [], any(), nil, ["app"])
+
+      assert from == %{"agent" => "busy", "cpu" => 97.0, "memory" => 10.0}
+    end
+
+    test "with no idle agent able to take it, the overloaded agent takes the job itself" do
+      busy("busy", 97)
+      %{"id" => id} = job()
+      assert {:ok, %{"id" => ^id, "agent" => "busy"} = taken} = Jobs.lease("busy", [], any())
+      refute Map.has_key?(taken, "offloadedFrom")
+    end
+
+    test "an idle agent that is overloaded too, lacks the labels or the project, is no way out" do
+      busy("busy", 97)
+      busy("also-busy", 99)
+      assert Jobs.lease("also-busy", ["gpu"], any()) == :none
+      assert Jobs.lease("no-gpu", [], any()) == :none
+      assert Jobs.lease("other-projects", ["gpu"], any(), nil, ["web"]) == :none
+      %{"id" => id} = job("app", ["gpu"])
+      assert {:ok, %{"id" => ^id, "agent" => "busy"}} = Jobs.lease("busy", ["gpu"], any())
+    end
+
+    test "an idle agent that names no projects may take any; a job passed on and taken back keeps no mark" do
+      busy("busy", 97)
+      assert Jobs.lease("anything", [], any()) == :none
+      %{"id" => id} = job()
+      assert Jobs.lease("busy", [], any()) == :none
+      # The idle agent went away; the busy one takes the job back after all.
+      :ets.delete(:testor_jobs_warm, {:seen, "anything"})
+      assert {:ok, %{"id" => ^id, "agent" => "busy"} = taken} = Jobs.lease("busy", [], any())
+      refute Map.has_key?(taken, "offloadedFrom")
+    end
+
+    test "off: an overloaded machine takes its jobs as before" do
+      config(nil)
+      busy("busy", 99)
+      assert Jobs.lease("idle", [], any()) == :none
+      %{"id" => id} = job()
+      assert {:ok, %{"id" => ^id, "agent" => "busy"}} = Jobs.lease("busy", [], any())
+    end
+  end
+end

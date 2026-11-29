@@ -1164,7 +1164,7 @@ if ($slots -gt 1) {
     }
     if ($children.Count -ge $slots) { Start-Sleep -Milliseconds 500; continue }
     try {
-      $job = Call "/agent/lease" @{ labels = $labels; wait = $(if ($children.Count) { 2 } else { $Wait }); key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = $slots; busy = $children.Count }
+      $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); wait = $(if ($children.Count) { 2 } else { $Wait }); key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = $slots; busy = $children.Count }
     } catch { Log "testor did not answer: $($_.Exception.Message)"; Start-Sleep -Seconds 5; continue }
     if (-not $job) { continue }
     $plan = Resolve-Job $job
@@ -1186,7 +1186,7 @@ if ($slots -gt 1) {
 }
 do {
   try {
-    $job = Call "/agent/lease" @{ labels = $labels; wait = $Wait; key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = 1; busy = 0 }
+    $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); wait = $Wait; key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = 1; busy = 0 }
     if ($job) { Invoke-Job $job }
   } catch {
     Log "testor did not answer: $($_.Exception.Message)"

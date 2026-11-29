@@ -134,6 +134,28 @@ Each run it sends is also **signed by the agent** with a key of its own, which t
 the agent's user at its first lease: give every agent a user of its own (see
 [signed by the agent](attestation.md#signed-by-the-agent)).
 
+### Overloaded machines
+
+With `execution.overload` in `config.json`, an agent whose machine is overloaded leaves its next
+job to another agent:
+
+```json
+{ "execution": { "enabled": true, "overload": { "cpu": 85, "memory": 90, "seconds": 60 } } }
+```
+
+A machine is overloaded when, over the last `seconds` (60), its CPU averaged `cpu` percent or
+more, or its memory in use did `memory` percent or more (either may be left out). The points are
+the ones the Device page draws: testor's own machine for an agent on it, the node's for an agent
+elsewhere (so that agent needs its [device reports](#nodes-the-agents-machines)).
+
+An overloaded agent passes a job over only while another agent waits for one (it asked within
+the last 5 s), is not overloaded itself, has the job's labels and runs its project (agents send
+the projects of their `agent.json` with each lease). Otherwise it takes the job: work never
+waits for a machine to calm down. The job taken elsewhere records `offloadedFrom`, the agent it
+was passed over by and that machine's load. A job meant for one kind of machine says so with
+labels (`"labels": ["windows"]`); without labels any agent with the project may take it. Brokers
+(`execution.queue`) choose agents themselves and do not offload.
+
 ## Agents in containers and Kubernetes
 
 `ghcr.io/izaccavalheiro/testor-agent` is the agent as an image (linux/amd64 and linux/arm64,
@@ -365,6 +387,7 @@ role, and keep the `execute` scope (which queues jobs) to people who may use tho
 | `select`, `workspace`, `failFast`, `cache`, `argv`, `claim`, `cached`, `watch` | scoped and affected runs, the worktree, the result cache, exec mode, watch sessions ([handoff](handoff.md)) |
 | `status` | `queued`, `leased`, `running`, `passed`, `failed`, `cancelled`, `expired` |
 | `requestedBy`, `agent` | who asked for it, which agent holds it |
+| `offloadedFrom` | `{agent, cpu, memory}`: the overloaded agent that left it to this one ([overloaded machines](#overloaded-machines)) |
 | `attempts`, `leaseUntil` | tries so far, when the current lease ends (Unix seconds) |
 | `runId`, `exitCode`, `error` | the run it produced, how it ended, why it failed |
 | `createdAt`, `leasedAt`, `startedAt`, `endedAt` | when |
