@@ -7,6 +7,8 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+## 0.17.0 - 2026-11-29
+
 ### Added
 
 - **Nodes: agents' machines on the dashboard.** An agent on another machine (`"upload": true`)
