@@ -7,6 +7,8 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+## 0.19.0 - 2026-11-29
+
 ### Added
 
 - **Jobs go to the agent that finishes them first** (`execution.speed`, on by default: `margin`
