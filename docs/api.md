@@ -48,6 +48,8 @@ where they page), errors `{"error": {"code", "message"}}`.
 | `GET /api/v1/events` | the global event stream (as `/events`) |
 | `GET /api/v1/projects` | `{data: [{project, kind, runs, latest, recent}]}` |
 | `GET /api/v1/sessions`, `/stats`, `/device`, `/screenshots`, `/artifacts` | as below |
+| `GET /api/v1/nodes` | the machines runs happen on: testor's own first (`local: true`), then each agent's that reports ([nodes](jobs.md#nodes-the-agents-machines)): `{data: [{name, local, static, sample, online, seenAt?}]}` |
+| `GET /api/v1/nodes/:name` | one node's `{static, sample, history[], local, online, seenAt?}`; `404` for a name that has not reported |
 | `POST /api/v1/cleanup` | runs the janitor |
 | `GET /api/v1/maintenance`, `POST .../scan`, `POST .../clean` | as below |
 
@@ -86,6 +88,7 @@ curl -s -H "authorization: Bearer $TOKEN" "http://my-runner:6767/api/v1/runs/$ID
 | `POST /api/v1/agent/jobs/:id/streams?offset=` | agent | append the run's stream marks (`o`/`e` per line) |
 | `GET /api/v1/agent/blobs/sha256:<hex>` | agent | a content, or a `302` to a presigned link to the bucket |
 | `GET`, `PUT /api/v1/agent/projects/:p/state/:name?branch=` | agent | read a state file; write one, holding a job of the project (`job=<id>`) |
+| `PUT /api/v1/agent/device` | agent | the agent's machine (`runner/device.ps1`): `{static?, sample?}` as [below](#device-samples), the sample's `jobs` by job id; answers `{full, intervalMs}`, how to sample next |
 | `POST /api/v1/agent/jobs/:id/heartbeat` | agent | renew the lease: `{"cancel": bool}` |
 | `POST /api/v1/agent/jobs/:id/token` | agent | the held job's identity token for `{"audience"}`: `{token, expires_in}` (`jobTokens` in `auth.json`) |
 | `POST /api/v1/agent/jobs/:id/finish` | agent | `{exitCode, error?}` |
@@ -226,10 +229,11 @@ Kept as they are for the dashboard; errors are `{"error": "message"}`.
 
 The dashboard's main stream. First event:
 
-- `snapshot`: `{host, now, running[], history[], sessions[], stats, device, config, paths}`
+- `snapshot`: `{host, now, running[], history[], sessions[], stats, device, nodes, config, paths}`
   - `running[]` and `history[]`: run records (see [architecture.md](architecture.md#the-run-record)),
     newest first; running ones carry their live `summary`, `currentSpec`, `logTail`, `logBytes`
   - `device`: `{static, sample, history[]}` (see below)
+  - `nodes`: the agents' machines by name, each `{static, sample, history[], online, seenAt}`
 
 Then, as things happen:
 
@@ -243,6 +247,8 @@ Then, as things happen:
 | `maintenance`   | the maintenance state (see `GET /api/maintenance`), when a scan or a cleaning starts or ends |
 | `device`        | `{sample, point}`: a device sample and its history point              |
 | `device_static` | the static device facts (at start and hourly)                         |
+| `node_device`   | `{node, sample, point}`: an agent's machine's sample                  |
+| `node_static`   | `{node, static}`: an agent's machine's static facts                   |
 
 ### `GET /events/runs/:id`
 
@@ -314,6 +320,10 @@ Linux and macOS fill the same fields where they can and leave the rest null: `ha
 macOS `cores` (empty), `threads`, `queue`, `disk.read`/`write`/`active` (the combined
 `disk.io` instead) and GPU load; GPU load on Linux only for NVIDIA GPUs. A Unix battery's
 `status` is text (`charging`, `discharging`, ...) where Windows gives a `Win32_Battery` code.
-`static.platform` is `linux` or `macos` (absent on Windows).
+`static.platform` is `linux` or `macos` (absent on Windows; `windows` from an agent's machine).
+
+A sample from an agent's machine also has `jobs`: the jobs running there, by job id, each with
+its process tree's `{processes, cpu, mem, top[]}` (a run's record names its job, `job`, and the
+agent, `remote`).
 
 `point` (history): `{t, cpu, mem, gpu, diskRead, diskWrite, diskActive, netRx, netTx}`.

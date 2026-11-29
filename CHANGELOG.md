@@ -7,6 +7,20 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+### Added
+
+- **Nodes: agents' machines on the dashboard.** An agent on another machine (`"upload": true`)
+  now reports that machine's device stats (`runner/device.ps1`, started by `agent.ps1`;
+  `"device": false` turns it off): OS, machine, CPU, memory, GPU, disks, network, battery and
+  the busiest processes, the same as testor shows for its own machine (`sysinfo.ps1`'s
+  functions on Windows, a PowerShell port of `Device.Unix` on Linux and macOS). The Device page
+  picks a node, the runs page shows a strip of tiles per node, and every run names the node it
+  ran on (history column and filter, running cards with the job's CPU and memory, the run's
+  page). `PUT /api/v1/agent/device` (scope agent), `GET /api/v1/nodes` and
+  `/api/v1/nodes/:name`, the `nodes` field of the dashboard's snapshot, the `node_device` and
+  `node_static` events, and `get_device`'s `node` argument. Releases ship `device.ps1` and
+  `sysinfo.ps1`; the agent image has `device.ps1`.
+
 ### Fixed
 
 - **A job's branch ran at the clone's stale commit**: the agent fetched, then checked out

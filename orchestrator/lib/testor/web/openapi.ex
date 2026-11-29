@@ -338,6 +338,14 @@ defmodule Testor.Web.OpenAPI do
         ],
         "post" => op("agents", "Append to the run's stream marks (scope agent)", %{"type" => "object"})
       },
+      "/agent/device" => %{
+        "put" =>
+          op(
+            "agents",
+            "The agent's machine: its device stats, `static` and `sample` (scope agent); answers `full` and `intervalMs` for the next sample",
+            %{"type" => "object"}
+          )
+      },
       "/agent/lease" => %{
         "post" =>
           op(
@@ -477,6 +485,18 @@ defmodule Testor.Web.OpenAPI do
       },
       "/device" => %{
         "get" => op("runner", "Device stats: static facts, latest sample, history", %{"type" => "object"})
+      },
+      "/nodes" => %{
+        "get" =>
+          op(
+            "runner",
+            "The machines runs happen on: testor's own (local) and each agent's, with its latest device stats",
+            list(%{"type" => "object"})
+          )
+      },
+      "/nodes/{name}" => %{
+        "get" =>
+          op("runner", "A node's device stats: static facts, latest sample, history", %{"type" => "object"})
       },
       "/screenshots" => %{"get" => op("runs", "Every screenshot, newest first", list(%{"type" => "object"}))},
       "/artifacts" => %{

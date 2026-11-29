@@ -13,7 +13,7 @@ defmodule Testor.Device do
   """
   use GenServer
   require Logger
-  alias Testor.{Events, OS, Store}
+  alias Testor.{Events, Nodes, OS, Store}
   alias Testor.Device.Unix
 
   @watched_ms 3_000
@@ -180,8 +180,8 @@ defmodule Testor.Device do
   end
 
   defp accept(state, %{"type" => "sample"} = sample) do
-    sample = merge_light(sample, state.sample)
-    point = point(sample, state.static)
+    sample = Nodes.merge_light(sample, state.sample)
+    point = Nodes.point(sample, state.static)
     Events.broadcast("global", "device", %{"sample" => sample, "point" => point})
     %{state | sample: sample, history: Enum.take([point | state.history], @history)}
   end
@@ -227,35 +227,4 @@ defmodule Testor.Device do
   end
 
   defp next(state), do: state
-
-  # A light sample keeps the last full sample's GPU, volumes, battery and processes, marked
-  # with when they were read.
-  defp merge_light(%{"full" => true} = sample, _prev), do: Map.put(sample, "fullAt", sample["at"])
-
-  defp merge_light(sample, %{} = prev) do
-    Map.merge(Map.take(prev, ~w(gpu volumes battery top runs handles fullAt)), sample)
-  end
-
-  defp merge_light(sample, nil), do: sample
-
-  defp point(sample, static) do
-    total = get_in(static || %{}, ["memory", "total"])
-    available = get_in(sample, ["memory", "available"])
-    network = sample["network"] || []
-
-    %{
-      "t" => sample["at"],
-      "cpu" => sample["cpu"],
-      "mem" =>
-        if(is_number(total) and is_number(available) and total > 0,
-          do: Float.round(100 * (1 - available / total), 1)
-        ),
-      "gpu" => if(sample["full"], do: get_in(sample, ["gpu", "util"])),
-      "diskRead" => get_in(sample, ["disk", "read"]),
-      "diskWrite" => get_in(sample, ["disk", "write"]),
-      "diskActive" => get_in(sample, ["disk", "active"]),
-      "netRx" => network |> Enum.map(&(&1["rx"] || 0)) |> Enum.sum(),
-      "netTx" => network |> Enum.map(&(&1["tx"] || 0)) |> Enum.sum()
-    }
-  end
 end

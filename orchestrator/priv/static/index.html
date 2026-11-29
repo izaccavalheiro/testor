@@ -119,6 +119,11 @@ td.path { word-break: break-all; color: var(--muted); }
 .dev-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 12px; }
 .dev-strip .tile { cursor: pointer; }
 .dev-strip .tile:hover { background: var(--hover); }
+.dev-node { margin-top: 14px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: none; }
+.dev-node + .dev-strip { margin-top: 6px; }
+.node-picker { margin-bottom: 12px; }
+.chip.on { background: var(--hover); border-color: var(--blue); }
+a.tag.node { text-decoration: none; white-space: nowrap; }
 .spark { display: block; width: 100%; height: 34px; margin-top: 6px; }
 .dev-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; }
 .dev-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
@@ -173,9 +178,9 @@ td.path { word-break: break-all; color: var(--muted); }
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const app = $("#app");
-const S = { runs: new Map(), sessions: [], stats: null, config: null, host: "", ready: false, device: { static: null, sample: null, history: [] } };
+const S = { runs: new Map(), sessions: [], stats: null, config: null, host: "", ready: false, device: { static: null, sample: null, history: [] }, nodes: {} };
 const procSort = { key: "cpu" };
-const filters = { project: "", kind: "", status: "", q: "" };
+const filters = { project: "", kind: "", status: "", node: "", q: "" };
 const shotFilters = { project: "" };
 const artFilters = { project: "" };
 let route = parseRoute(), detail = null, runES = null, shots = null, shotsDirty = true, flashIds = new Set();
@@ -297,6 +302,7 @@ function connect() {
     S.runs = new Map([...d.running, ...d.history].map((r) => [r.id, r]));
     Object.assign(S, { sessions: d.sessions, stats: d.stats, config: d.config, host: d.host, version: d.version, paths: d.paths, linkTtl: d.linkTtl, ready: true });
     if (d.device) S.device = { static: d.device.static, sample: d.device.sample, history: d.device.history || [] };
+    S.nodes = d.nodes || {};
     shotsDirty = artsDirty = true;
     setConn("live");
   });
@@ -323,6 +329,10 @@ function connect() {
   on("approval", () => loadApprovals());
   on("device", (d) => { S.device.sample = d.sample; S.device.history = [...S.device.history, d.point].slice(-360); });
   on("device_static", (st) => { S.device.static = st; });
+  // Agents' machines (Testor.Nodes): the same stats, by node.
+  const node = (name) => (S.nodes[name] ||= { static: null, sample: null, history: [] });
+  on("node_device", (d) => { const n = node(d.node); n.sample = d.sample; n.history = [...n.history, d.point].slice(-360); n.online = true; n.seenAt = new Date().toISOString(); });
+  on("node_static", (d) => { node(d.node).static = d.static; });
   es.onopen = () => { setConn("live"); retryMs = 2000; };
   es.onerror = () => {
     if (es.readyState !== EventSource.CLOSED) return setConn("reconnecting");
@@ -339,7 +349,7 @@ function parseRoute() {
   if (h.startsWith("shots")) return { name: "shots" };
   if (h.startsWith("artifacts")) return { name: "artifacts" };
   if (h.startsWith("maintenance")) return { name: "maintenance" };
-  if (h.startsWith("device")) return { name: "device" };
+  if (h.startsWith("device")) return { name: "device", node: decodeURIComponent(h.slice(7)) || null };
   if (h.startsWith("hub")) return { name: "hub" };
   return { name: "runs" };
 }
@@ -404,9 +414,10 @@ function renderRuns() {
   const passed = day.filter((r) => r.status === "passed").length, failed = day.filter((r) => r.status === "failed").length;
   const projects = [...new Set(all.map((r) => r.project))].sort();
   const kinds = [...new Set(all.map((r) => r.kind))].sort();
+  const nodes = [...new Set(all.map(nodeOf))].sort();
   const rows = history.filter((r) =>
     (!filters.project || r.project === filters.project) && (!filters.kind || r.kind === filters.kind) &&
-    (!filters.status || r.status === filters.status) &&
+    (!filters.status || r.status === filters.status) && (!filters.node || nodeOf(r) === filters.node) &&
     (!filters.q || `${r.command} ${r.error ?? ""} ${r.id}`.toLowerCase().includes(filters.q.toLowerCase())));
   const latest = new Map();
   for (const r of all) { const k = `${r.project}\u0000${r.kind}`; if (!latest.has(k)) latest.set(k, r); }
@@ -437,7 +448,7 @@ function renderRuns() {
   ${running.length || S.sessions.length ? `<div class="cards">
     ${running.map((r) => `
       <div class="card" data-run="${esc(r.id)}">
-        <div class="top">${badge("running")} <b>${esc(r.project)}</b> <span class="tag">${esc(r.kind)}</span>
+        <div class="top">${badge("running")} <b>${esc(r.project)}</b> <span class="tag">${esc(r.kind)}</span> ${nodeTag(r)}
           <span class="muted" style="margin-left:auto">${dur(elapsed(r))}</span>
           <button class="small danger" data-cancel="${esc(r.id)}" title="Kill this run's process tree">Cancel</button></div>
         <div class="meta mono cmd" style="max-width:none" title="${esc(r.command)}">${esc(r.command)}</div>
@@ -460,7 +471,7 @@ function renderRuns() {
   <h2>Latest by task</h2>
   <div class="panel">${byProject.size ? `<div class="board">${[...byProject.entries()].sort().map(([project, list]) => `
     <b>${esc(project)}</b><div class="chips">${list.sort((a, b) => a.kind.localeCompare(b.kind)).map((r) =>
-      `<a class="chip" href="#/run/${encodeURIComponent(r.id)}" title="${esc(r.status)} · ${esc(when(r.startedAt))}"><i style="background:${color(r.status)}"></i>${esc(r.kind)} <small>${r.status === "running" ? dur(elapsed(r)) : ago(r.endedAt ?? r.startedAt)}</small></a>`).join("")}</div>`).join("")}</div>`
+      `<a class="chip" href="#/run/${encodeURIComponent(r.id)}" title="${esc(r.status)} · ${esc(when(r.startedAt))} · on ${esc(nodeOf(r))}"><i style="background:${color(r.status)}"></i>${esc(r.kind)} <small>${r.status === "running" ? dur(elapsed(r)) : ago(r.endedAt ?? r.startedAt)}</small></a>`).join("")}</div>`).join("")}</div>`
     : `<div class="empty">No runs yet.</div>`}</div>
 
   <h2>History</h2>
@@ -468,27 +479,31 @@ function renderRuns() {
     <select id="f-project"><option value="">All projects</option>${projects.map((p) => `<option ${p === filters.project ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>
     <select id="f-kind"><option value="">All types</option>${kinds.map((k) => `<option ${k === filters.kind ? "selected" : ""}>${esc(k)}</option>`).join("")}</select>
     <select id="f-status"><option value="">Any status</option>${["passed", "failed", "aborted", "cancelled"].map((k) => `<option ${k === filters.status ? "selected" : ""}>${k}</option>`).join("")}</select>
+    ${nodes.length > 1 ? `<select id="f-node"><option value="">Every node</option>${nodes.map((n) => `<option ${n === filters.node ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>` : ""}
     <input id="f-q" placeholder="Search command, error or id" value="${esc(filters.q)}">
     <span class="muted">${rows.length} of ${history.length} · keeps ${cfg.runs.maxRuns} runs, ${cfg.runs.maxAgeDays} d</span>
   </div>
   <div class="panel">${rows.length ? `<table>
-    <thead><tr><th>Started</th><th>Project</th><th>Type</th><th class="hide-sm">Command</th><th>Status</th><th class="num">Duration</th><th>Specs</th><th>Shots</th><th class="hide-sm">Artifacts</th></tr></thead>
+    <thead><tr><th>Started</th><th>Project</th><th>Type</th><th>Node</th><th class="hide-sm">Command</th><th>Status</th><th class="num">Duration</th><th>Specs</th><th>Shots</th><th class="hide-sm">Artifacts</th></tr></thead>
     <tbody>${rows.slice(0, 300).map((r) => `
       <tr class="click${flashIds.has(r.id) ? " flash" : ""}" data-run="${esc(r.id)}">
         <td title="${esc(r.startedAt)}">${when(r.startedAt)}</td>
         <td><b>${esc(r.project)}</b></td>
         <td><span class="tag">${esc(r.kind)}</span>${r.batch ? ` <span class="tag" title="a batch merged from its shards">${r.batch.shards.length} shards</span>` : r.shard ? ` <span class="tag muted">shard ${esc(r.shard.index)}/${esc(r.shard.total)}</span>` : ""}</td>
+        <td>${nodeTag(r)}</td>
         <td class="hide-sm"><div class="cmd mono" title="${esc(r.command)}">${esc(r.command)}</div></td>
         <td title="${esc(r.error ?? r.warning ?? "")}">${badge(r.status)}${r.exitCode ? ` <span class="muted">exit ${esc(r.exitCode)}</span>` : ""}${r.warning ? " ⚠" : ""}</td>
         <td class="num">${dur(r.durationMs)}</td>
         <td>${specCell(r.summary)}${scoreChip(r.mutation)}${coverageChip(r.coverage)}</td>
         <td>${shotCell(r.screenshots)}</td>
         <td class="hide-sm">${r.artifacts ? `<span class="tag">${r.artifacts} file${r.artifacts > 1 ? "s" : ""}</span>` : `<span class="muted">–</span>`}</td>
-      </tr>`).join("")}</tbody></table>` : `<div class="empty">No finished runs${filters.project || filters.kind || filters.status || filters.q ? " match the filters" : " yet"}.</div>`}</div>`, () => {
+      </tr>`).join("")}</tbody></table>` : `<div class="empty">No finished runs${filters.project || filters.kind || filters.status || filters.node || filters.q ? " match the filters" : " yet"}.</div>`}</div>`, () => {
     app.querySelectorAll("[data-run]").forEach((el) => el.addEventListener("click", () => { location.hash = `#/run/${encodeURIComponent(el.dataset.run)}`; }));
-    app.querySelectorAll("[data-device]").forEach((el) => el.addEventListener("click", () => { location.hash = "#/device"; }));
+    app.querySelectorAll("[data-device]").forEach((el) => el.addEventListener("click", () => { location.hash = el.dataset.device ? `#/device/${el.dataset.device}` : "#/device"; }));
     app.querySelectorAll("[data-cancel]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); cancelRun(el.dataset.cancel); }));
-    for (const key of ["project", "kind", "status"]) $(`#f-${key}`).addEventListener("change", (e) => { filters[key] = e.target.value; schedule(); });
+    // A node's tag opens its device page, not the run its row or card belongs to.
+    app.querySelectorAll("a.tag.node").forEach((el) => el.addEventListener("click", (e) => e.stopPropagation()));
+    for (const key of ["project", "kind", "status", "node"]) $(`#f-${key}`)?.addEventListener("change", (e) => { filters[key] = e.target.value; schedule(); });
     $("#f-q").addEventListener("input", (e) => { filters.q = e.target.value; schedule(); });
     if (focus === "f-q") { const f = $("#f-q"); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
   });
@@ -588,7 +603,7 @@ function renderRun() {
   paint($("#run-top"), `
   <div class="row" style="margin-bottom:12px"><a href="#/">← All runs</a></div>
   <div class="row" style="margin-bottom:12px">
-    <span style="font-size:20px;font-weight:600">${esc(run.project)}</span> <span class="tag">${esc(run.kind)}</span> ${badge(run.status)}
+    <span style="font-size:20px;font-weight:600">${esc(run.project)}</span> <span class="tag">${esc(run.kind)}</span> ${badge(run.status)} ${nodeTag(run)}
     <span class="muted">${dur(elapsed(run))}</span>
     ${live ? runUsage(run) : ""}
     <span style="margin-left:auto"></span>
@@ -596,6 +611,7 @@ function renderRun() {
   </div>
   ${run.warning ? `<div class="panel warn" style="padding:10px 14px;margin-bottom:12px">⚠ ${esc(run.warning)}</div>` : ""}
   <div class="panel"><dl class="kv">
+    <dt>Node</dt><dd>${nodeTag(run)} <span class="muted">${run.remote ? "an agent's machine" : "testor's own machine"}${devOf(nodeOf(run))?.static?.os?.name ? ` · ${esc(devOf(nodeOf(run)).static.os.name)}` : ""}</span></dd>
     <dt>Command</dt><dd class="mono">${esc(run.command)}</dd>
     <dt>Started</dt><dd>${new Date(run.startedAt).toLocaleString()}</dd>
     <dt>Ended</dt><dd>${run.endedAt ? new Date(run.endedAt).toLocaleString() : "–"}</dd>
@@ -816,44 +832,71 @@ function spark(values, { max = null, color = "var(--blue)" } = {}) {
   const pts = v.map((x, i) => x == null ? null : `${(i * step).toFixed(2)},${(30 - (Math.min(x, top) / top) * 28).toFixed(2)}`).filter(Boolean);
   return `<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none"><polygon points="0,30 ${pts.join(" ")} 100,30" fill="${color}" opacity=".12"/><polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>`;
 }
-const hist = (key) => S.device.history.map((p) => p[key]);
-function memInfo() {
-  const total = S.device.static?.memory?.total, avail = S.device.sample?.memory?.available;
+const hist = (key, dev = S.device) => dev.history.map((p) => p[key]);
+function memInfo(dev = S.device) {
+  const total = dev.static?.memory?.total, avail = dev.sample?.memory?.available;
   return total && avail != null ? { total, used: total - avail, pct: 100 * (1 - avail / total) } : null;
 }
-function netTotals() {
-  const nics = S.device.sample?.network || [];
+function netTotals(dev = S.device) {
+  const nics = dev.sample?.network || [];
   return { rx: nics.reduce((n, x) => n + (x.rx || 0), 0), tx: nics.reduce((n, x) => n + (x.tx || 0), 0) };
 }
+// The machines runs happen on: testor's own (the host) and each agent's that reports (S.nodes).
+const nodeNames = () => Object.keys(S.nodes).sort();
+const devOf = (name) => (!name || name === S.host ? S.device : S.nodes[name]);
+const nodeOf = (run) => run.remote || S.host;
+function nodeTag(run) {
+  const name = nodeOf(run), n = S.nodes[name];
+  return `<a class="tag node" href="#/device/${encodeURIComponent(name)}" title="${run.remote ? "agent's machine" : "testor's own machine"}">${n && !n.online ? "○" : "●"} ${esc(name)}</a>`;
+}
 function deviceStrip() {
-  const s = S.device.sample;
+  const names = nodeNames();
+  return [devStrip(S.device, names.length ? S.host : null), ...names.map((name) => devStrip(S.nodes[name], name))].join("");
+}
+function devStrip(dev, name) {
+  const s = dev.sample;
   if (!s) return "";
-  const m = memInfo(), net = netTotals();
-  return `<div class="dev-strip">
-    <div class="tile" data-device><div class="label">CPU</div><div class="value">${pct(s.cpu)}</div><div class="sub">${s.processes ?? "–"} processes · ${s.threads ?? "–"} threads</div>${spark(hist("cpu"), { max: 100 })}</div>
-    <div class="tile" data-device><div class="label">Memory</div><div class="value">${m ? pct(m.pct) : "–"}</div><div class="sub">${m ? `${bytes(m.used)} of ${bytes(m.total)}` : ""}</div>${spark(hist("mem"), { max: 100, color: "var(--amber)" })}</div>
-    <div class="tile" data-device><div class="label">GPU</div><div class="value">${pct(s.gpu?.util)}</div><div class="sub">${esc(S.device.static?.gpus?.[0]?.name ?? "")}</div>${spark(hist("gpu"), { max: 100, color: "var(--green)" })}</div>
-    <div class="tile" data-device><div class="label">Disk</div><div class="value">${pct(s.disk?.active)}</div><div class="sub">${diskIO(s.disk)}</div>${spark(hist("diskActive"), { max: 100, color: "var(--red)" })}</div>
-    <div class="tile" data-device><div class="label">Network</div><div class="value" style="font-size:18px">↓ ${rate(net.rx)}</div><div class="sub">↑ ${rate(net.tx)}</div>${spark(S.device.history.map((p) => (p.netRx || 0) + (p.netTx || 0)))}</div>
+  const m = memInfo(dev), net = netTotals(dev), link = name && name !== S.host ? encodeURIComponent(name) : "";
+  return `${name ? `<div class="dev-node">${esc(name)}${name === S.host ? ` <span class="muted">· testor</span>` : dev.online === false ? ` <span class="muted">· offline, seen ${ago(dev.seenAt)}</span>` : ""}</div>` : ""}<div class="dev-strip">
+    <div class="tile" data-device="${link}"><div class="label">CPU</div><div class="value">${pct(s.cpu)}</div><div class="sub">${s.processes ?? "–"} processes · ${s.threads ?? "–"} threads</div>${spark(hist("cpu", dev), { max: 100 })}</div>
+    <div class="tile" data-device="${link}"><div class="label">Memory</div><div class="value">${m ? pct(m.pct) : "–"}</div><div class="sub">${m ? `${bytes(m.used)} of ${bytes(m.total)}` : ""}</div>${spark(hist("mem", dev), { max: 100, color: "var(--amber)" })}</div>
+    <div class="tile" data-device="${link}"><div class="label">GPU</div><div class="value">${pct(s.gpu?.util)}</div><div class="sub">${esc(dev.static?.gpus?.[0]?.name ?? "")}</div>${spark(hist("gpu", dev), { max: 100, color: "var(--green)" })}</div>
+    <div class="tile" data-device="${link}"><div class="label">Disk</div><div class="value">${pct(s.disk?.active)}</div><div class="sub">${diskIO(s.disk)}</div>${spark(hist("diskActive", dev), { max: 100, color: "var(--red)" })}</div>
+    <div class="tile" data-device="${link}"><div class="label">Network</div><div class="value" style="font-size:18px">↓ ${rate(net.rx)}</div><div class="sub">↑ ${rate(net.tx)}</div>${spark(dev.history.map((p) => (p.netRx || 0) + (p.netTx || 0)))}</div>
   </div>`;
 }
 function runUsage(run) {
-  const u = S.device.sample?.runs?.[String(run.pid)];
+  // A run on an agent's machine: its job's process tree, as that machine reports it.
+  const u = run.remote ? S.nodes[run.remote]?.sample?.jobs?.[run.job] : S.device.sample?.runs?.[String(run.pid)];
   if (!u) return "";
   return `<div class="res">CPU <b>${u.cpu}%</b> · memory <b>${bytes(u.mem)}</b> · <b>${u.processes}</b> processes${u.top?.length ? ` · ${esc(u.top.slice(0, 3).join(", "))}` : ""}</div>`;
 }
 const diskIO = (d) => d?.read == null && d?.io != null ? `I/O ${rate(d.io)}` : `R ${rate(d?.read)} · W ${rate(d?.write)}`;
 const BATTERY = { 1: "discharging", 2: "on AC power", 3: "fully charged", 4: "low", 5: "critical", 6: "charging", 7: "charging (high)", 8: "charging (low)", 9: "charging (critical)", 11: "partially charged" };
 function uptime(iso) { return iso ? dur(Date.now() - Date.parse(iso)) : "–"; }
+function nodePicker(current) {
+  const names = nodeNames();
+  if (!names.length) return "";
+  const chip = (name, href, dev, note) => `<a class="chip${name === current ? " on" : ""}" href="${href}"><i style="background:${dev?.online === false ? "var(--gray)" : "var(--green)"}"></i>${esc(name)}${note ? ` <small>${note}</small>` : ""}</a>`;
+  return `<div class="chips node-picker">${chip(S.host, "#/device", S.device, "testor")}${names.map((n) => chip(n, `#/device/${encodeURIComponent(n)}`, S.nodes[n], S.nodes[n].online === false ? `offline · ${ago(S.nodes[n].seenAt)}` : S.nodes[n].static?.platform ?? "")).join("")}</div>`;
+}
 function renderDevice() {
-  const st = S.device.static, s = S.device.sample;
-  if (!st || !s) { paint($("#device-view"), `<div class="panel empty">Waiting for the first device sample…</div>`); return; }
-  const m = memInfo(), net = netTotals();
-  const runsByPid = new Map([...S.runs.values()].filter((r) => r.status === "running").map((r) => [String(r.pid), r]));
+  const name = route.node && route.node !== S.host ? route.node : S.host, local = name === S.host;
+  const dev = devOf(name), picker = nodePicker(name);
+  if (!dev) { paint($("#device-view"), `${picker}<div class="panel empty">No node named ${esc(name)} has reported. <a href="#/device">This machine</a></div>`); return; }
+  const st = dev.static, s = dev.sample;
+  if (!st || !s) { paint($("#device-view"), `${picker}<div class="panel empty">Waiting for the first device sample…</div>`); return; }
+  const m = memInfo(dev), net = netTotals(dev);
+  const running = [...S.runs.values()].filter((r) => r.status === "running");
+  // The run each process belongs to: by its run's pid here, by its job's tree on an agent's machine.
+  const runsByPid = new Map(local ? running.filter((r) => !r.remote).map((r) => [String(r.pid), r]) : []);
+  const nodeRuns = running.filter((r) => nodeOf(r) === name);
   const procs = [...(s.top || [])].sort((a, b) => (b[procSort.key] ?? 0) - (a[procSort.key] ?? 0));
   const engines = Object.entries(s.gpu?.engines || {}).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]);
   const stale = !s.full && s.fullAt ? ` <span class="plain muted">(processes, GPU and volumes from ${ago(s.fullAt)})</span>` : "";
-  paint($("#device-view"), `
+  paint($("#device-view"), `${picker}
+  ${!local && dev.online === false ? `<div class="panel warn" style="padding:10px 14px;margin-bottom:12px">○ ${esc(name)} has not reported since ${esc(when(dev.seenAt))}: these are its last stats.</div>` : ""}
+  ${nodeRuns.length ? `<div class="panel" style="padding:10px 14px;margin-bottom:12px">Running here: ${nodeRuns.map((r) => `<a href="#/run/${encodeURIComponent(r.id)}">${esc(r.project)} · ${esc(r.kind)}</a> ${runUsage(r)}`).join(" ")}</div>` : ""}
   <div class="dev-grid">
     <div class="dev-card"><h3>System <span>${esc(st.host)}</span></h3>
       <dl class="facts">
@@ -869,11 +912,11 @@ function renderDevice() {
     <div class="dev-card"><h3>CPU <span>${pct(s.cpu)}</span></h3>
       <div>${esc(st.cpu.name)}</div>
       <div class="muted" style="font-size:12px">${[`${st.cpu.cores ?? "–"} cores`, `${st.cpu.threads} threads`, st.cpu.maxMHz && `${st.cpu.maxMHz} MHz`, st.cpu.l2KB && `L2 ${bytes(st.cpu.l2KB * 1024)}`, st.cpu.l3KB && `L3 ${bytes(st.cpu.l3KB * 1024)}`, s.queue != null && `queue ${s.queue}`].filter(Boolean).join(" · ")}</div>
-      ${spark(hist("cpu"), { max: 100 })}
+      ${spark(hist("cpu", dev), { max: 100 })}
       <div class="cores">${(s.cores || []).map((c, i) => `<div class="core" title="core ${i}: ${pct(c)}"><span style="height:${c ?? 0}%"></span><b>${c == null ? "–" : Math.round(c)}</b></div>`).join("")}</div></div>
     <div class="dev-card"><h3>Memory <span>${m ? pct(m.pct) : "–"}</span></h3>
       <div class="big">${m ? bytes(m.used) : "–"} <span class="muted" style="font-size:14px;font-weight:400">of ${bytes(st.memory.total)}</span></div>
-      ${spark(hist("mem"), { max: 100, color: "var(--amber)" })}
+      ${spark(hist("mem", dev), { max: 100, color: "var(--amber)" })}
       <dl class="facts">
         <dt>Available</dt><dd>${bytes(s.memory.available)}</dd>
         ${s.memory.commitLimit ? `<dt>Committed</dt><dd>${bytes(s.memory.committed)} of ${bytes(s.memory.commitLimit)}</dd>` : ""}
@@ -883,17 +926,17 @@ function renderDevice() {
       </dl></div>
     <div class="dev-card"><h3>GPU <span>${pct(s.gpu?.util)}</span></h3>
       ${(st.gpus || []).map((g) => `<div>${esc(g.name)}</div><div class="muted" style="font-size:12px">driver ${esc(g.driver)}${g.resolution ? ` · ${esc(g.resolution)}${g.refreshHz ? ` @ ${g.refreshHz} Hz` : ""}` : ""}</div>`).join("")}
-      ${spark(hist("gpu"), { max: 100, color: "var(--green)" })}
+      ${spark(hist("gpu", dev), { max: 100, color: "var(--green)" })}
       ${engines.map(([k, v]) => `<div class="row" style="font-size:12px;gap:6px"><span style="width:110px">${esc(k)}</span><div class="meter" style="flex:1;margin:0"><span style="width:${v}%;background:var(--green)"></span></div><span style="width:40px;text-align:right">${pct(v)}</span></div>`).join("")}
       <dl class="facts" style="margin-top:8px">${s.gpu?.dedicated != null ? `<dt>Dedicated</dt><dd>${bytes(s.gpu.dedicated)}</dd>` : ""}${s.gpu?.shared != null ? `<dt>Shared</dt><dd>${bytes(s.gpu.shared)}</dd>` : ""}</dl></div>
     <div class="dev-card"><h3>Storage <span>${pct(s.disk?.active)} active</span></h3>
       ${(s.volumes || []).map((v) => `<div class="row" style="justify-content:space-between"><span><b>${esc(v.drive)}</b> ${esc(v.label || "")} <span class="muted">${esc(v.fs)}</span></span><span>${bytes(v.free)} free of ${bytes(v.size)}</span></div>
         <div class="meter"><span style="width:${100 * (1 - v.free / v.size)}%;background:${v.free / v.size < .1 ? "var(--red)" : "var(--blue)"}"></span></div>`).join("")}
       <div class="muted" style="font-size:12px">${diskIO(s.disk)}</div>
-      ${spark(hist("diskActive"), { max: 100, color: "var(--red)" })}
+      ${spark(hist("diskActive", dev), { max: 100, color: "var(--red)" })}
       <dl class="facts">${(st.disks || []).map((d) => `<dt>${esc(d.media)} · ${esc(d.bus)}</dt><dd>${esc(d.name)} · ${bytes(d.size)} · ${esc(d.health)}</dd>`).join("")}</dl></div>
     <div class="dev-card"><h3>Network <span>↓ ${rate(net.rx)} · ↑ ${rate(net.tx)}</span></h3>
-      ${spark(S.device.history.map((p) => (p.netRx || 0) + (p.netTx || 0)))}
+      ${spark(dev.history.map((p) => (p.netRx || 0) + (p.netTx || 0)))}
       ${(s.network || []).map((n) => `<div style="margin-top:6px"><div>${esc(n.name)}</div><div class="muted" style="font-size:12px">↓ ${rate(n.rx)} · ↑ ${rate(n.tx)}${n.bandwidth ? ` · link ${bytes(n.bandwidth / 8)}/s` : ""}</div></div>`).join("")}</div>
   </div>
 

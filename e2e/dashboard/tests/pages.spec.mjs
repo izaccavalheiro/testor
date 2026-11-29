@@ -126,6 +126,25 @@ test.describe("runs", () => {
     await expect(rows).toHaveCount(14);
   });
 
+  test("nodes: each run shows the machine it ran on, and the history filters by it", async ({ page }) => {
+    await open(page, "/");
+    const rows = page.locator("tbody tr.click");
+    await expect(rows).toHaveCount(14);
+    await expect(rows.filter({ hasText: "pytest -q" }).first().locator("a.tag.node")).toHaveText(/gpu-box/);
+    await page.locator("#f-node").selectOption("gpu-box");
+    await expect(rows).toHaveCount(2);
+    await page.locator("#f-node").selectOption("");
+    await expect(rows).toHaveCount(14);
+    // A run on testor's own machine names it; a node's tag opens its device page.
+    await rows.filter({ hasText: "go test ./..." }).first().click();
+    await expect(page.locator(".kv")).toContainText("testor's own machine");
+    await page.goBack();
+    await rows.filter({ hasText: "pytest -q" }).first().locator("a.tag.node").click();
+    await expect(page).toHaveURL(/#\/device\/gpu-box$/);
+    await expect(page.locator(".node-picker .chip")).toHaveCount(0);
+    await expect(page.getByText("No node named gpu-box has reported.")).toBeVisible();
+  });
+
   test("history rows: specs, coverage, mutation score, screenshots and batches", async ({ page }) => {
     await open(page, "/");
     const row = (id) => page.locator(`tr[data-run="${id}"]`);

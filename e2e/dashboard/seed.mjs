@@ -185,7 +185,11 @@ export async function seed() {
       ["ml", "test", "pytest -q", 3 * DAY, 132_000, "passed", "tests/test_model.py ....  [ 50%]\ntests/test_data.py ....  [100%]\n"],
       ["ml", "test", "pytest -q", 5 * DAY, 129_000, "aborted", "tests/test_model.py ..\n"],
     ];
-    for (const [project, kind, command, ago, ms, status, log] of history) ids[`${project}-${kind}-${status}`] = run(root, { project, kind, command, start: now - ago, ms, status, log });
+    // The ml suites ran on an agent's machine (a GPU box): their records name it (remote).
+    for (const [project, kind, command, ago, ms, status, log] of history) {
+      const extra = project === "ml" ? { pid: null, remote: "gpu-box" } : {};
+      ids[`${project}-${kind}-${status}`] = run(root, { project, kind, command, start: now - ago, ms, status, log, extra });
+    }
     // A failed e2e run, with the screenshot of its failure.
     ids.failedE2e = run(root, {
       project: "shop", kind: "e2e", command: "npx playwright test --reporter=list", start: now - DAY, ms: 88_000, status: "failed",
