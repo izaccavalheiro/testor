@@ -99,8 +99,11 @@ defmodule Testor.NodesTest do
     assert %{"mac-agent" => %{"history" => [_, _, _]}} = Views.state()["nodes"]
   end
 
-  test "nobody watching: light samples every 15 s" do
+  test "nobody watching: light samples every 15 s; a node testor has no static of is asked for it" do
     assert body(call(:put, "/api/v1/agent/device", %{"sample" => sample("t1")}, "mac-agent")) ==
+             %{"full" => false, "intervalMs" => 15_000, "static" => true}
+
+    assert body(call(:put, "/api/v1/agent/device", %{"static" => @static}, "mac-agent")) ==
              %{"full" => false, "intervalMs" => 15_000}
   end
 

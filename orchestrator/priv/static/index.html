@@ -43,10 +43,11 @@ h2 .plain { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .tile .sub { color: var(--muted); font-size: 12px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
 .panel > h3 { font-size: 13px; margin: 14px 14px 8px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 12px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--blue); border-radius: 10px; padding: 12px 14px; cursor: pointer; }
+/* min(): a column narrower than 400px on a phone; min-width: 0 keeps a long command from widening a card. */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); gap: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--blue); border-radius: 10px; padding: 12px 14px; cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
 .card:hover { background: var(--hover); }
-.card .top { display: flex; gap: 8px; align-items: center; }
+.card .top { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 .card .meta { color: var(--muted); font-size: 12px; margin-top: 4px; }
 .card pre { margin: 8px 0 0; padding: 8px; background: var(--bg); border-radius: 6px; max-height: 112px; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 pre, code, .mono { font-family: var(--mono); font-size: 12px; }
@@ -120,6 +121,23 @@ td.path { word-break: break-all; color: var(--muted); }
 @keyframes slide { from { transform: translateY(10px); opacity: 0; } }
 .dev-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 12px; }
 .dev-strip .tile { cursor: pointer; }
+/* The runs page's strip: half the height, every value kept (label and value on one line). */
+.dev-strip.compact { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 8px; }
+.dev-strip.compact .tile { padding: 6px 10px; border-radius: 8px; min-width: 0; }
+.dev-strip.compact .tile .head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.dev-strip.compact .tile .value { font-size: 15px; margin: 0; white-space: nowrap; }
+.dev-strip.compact .tile .sub { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dev-strip.compact .spark { height: 16px; margin-top: 3px; }
+.tiles.compact { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.tiles.compact .tile { padding: 8px 12px; }
+.tiles.compact .value { font-size: 18px; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; overflow-x: auto; scrollbar-width: none; }
+.tabs a { padding: 8px 12px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; text-decoration: none; font-weight: 500; }
+.tabs a:hover { color: var(--text); }
+.tabs a.on { color: var(--text); border-bottom-color: var(--blue); }
+.tabs a .count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--gray-bg); font-size: 11px; text-align: center; }
+.tabs a .count.hot { background: var(--blue-bg); color: var(--blue); }
+.note { padding: 8px 12px; margin-top: 12px; }
 .dev-strip .tile:hover { background: var(--hover); }
 .dev-node { margin-top: 14px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: none; }
 .dev-node + .dev-strip { margin-top: 6px; }
@@ -149,11 +167,18 @@ a.tag.node { text-decoration: none; white-space: nowrap; }
   header { position: static; padding: 10px 12px; gap: 6px 12px; }
   header nav { order: 3; width: 100%; flex-wrap: wrap; }
   .dev-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dev-strip.compact, .tiles.compact { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .dev-strip.compact .tile { padding: 5px 7px; }
+  .dev-strip.compact .tile .head { flex-wrap: wrap; gap: 0 4px; }
+  .dev-strip.compact .tile .value { font-size: 13px; }
+  .tiles.compact .tile { padding: 6px 8px; min-width: 0; }
+  .tiles.compact .value { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tiles.compact .sub { font-size: 11px; }
   header .right { margin-left: 0; flex-wrap: wrap; gap: 4px 10px; }
   .approvals { margin: 12px 12px 0; }
   th, td { white-space: nowrap; }
   td.path, .cmd { white-space: nowrap; }
-  main { padding: 12px; } .cards { grid-template-columns: 1fr; } .cmd { max-width: 160px; } .hide-sm { display: none; } .board { grid-template-columns: 1fr; } }
+  main { padding: 12px; } .cards { grid-template-columns: minmax(0, 1fr); } .cmd { max-width: 160px; } .hide-sm { display: none; } .board { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -183,6 +208,9 @@ const app = $("#app");
 const S = { runs: new Map(), sessions: [], stats: null, config: null, host: "", ready: false, device: { static: null, sample: null, history: [] }, nodes: {}, queue: null };
 const procSort = { key: "cpu" };
 const filters = { project: "", kind: "", status: "", node: "", q: "" };
+// The runs page's tabs (#/runs/<tab>): only the one shown is drawn, and the queue is fetched
+// only while a tab showing it is.
+const RUN_TABS = ["overview", "queue", "latest", "history", "storage"];
 const shotFilters = { project: "" };
 const artFilters = { project: "" };
 let route = parseRoute(), detail = null, runES = null, shots = null, shotsDirty = true, flashIds = new Set();
@@ -276,12 +304,28 @@ function paint(el, html, bind) {
   window.scrollTo(0, y);
 }
 let frame = 0;
-function schedule() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); }); }
-setInterval(() => { if (S.sessions.length || [...S.runs.values()].some((r) => r.status === "running")) schedule(); }, 1000);
+function schedule() { if (!frame && !document.hidden) frame = requestAnimationFrame(() => { frame = 0; render(); }); }
+setInterval(() => { if (!document.hidden && (S.sessions.length || [...S.runs.values()].some((r) => r.status === "running"))) schedule(); }, 1000);
+// The queue is fetched only while a tab that shows it is on screen.
+const queueShown = () => !document.hidden && route.name === "runs" && (route.tab === "overview" || route.tab === "queue");
+// A page nobody looks at draws nothing, and after a minute hidden lets go of the stream: testor
+// then samples its machines lightly (Testor.Device, Testor.Nodes). Back in view, it reconnects
+// and catches up from the stream's snapshot.
+let hideTimer = 0;
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(hideTimer);
+  if (document.hidden) {
+    hideTimer = setTimeout(() => { if (globalES) { globalES.close(); globalES = null; setConn("paused"); } }, 60000);
+  } else {
+    if (!globalES) connect();
+    if (queueShown()) loadQueue();
+    schedule();
+  }
+});
 
 function setConn(state) {
   $("#conn").className = `dot ${state === "live" ? "live" : state === "down" ? "down" : ""}`;
-  $("#conn-text").textContent = state === "live" ? `live · ${S.host}` : state === "down" ? "disconnected" : "reconnecting…";
+  $("#conn-text").textContent = state === "live" ? `live · ${S.host}` : state === "down" ? "disconnected" : state === "paused" ? "paused while hidden" : "reconnecting…";
 }
 
 function toast(run, text) {
@@ -295,12 +339,13 @@ function toast(run, text) {
 
 // --- global stream ------------------------------------------------------------------------------
 // A stream the server refused (too many open, a restart) is opened again, a little later each time.
-let retryMs = 2000;
+let retryMs = 2000, globalES = null;
 function connect() {
   const es = new EventSource("/events");
+  globalES = es;
   const on = (name, fn) => es.addEventListener(name, (e) => { fn(JSON.parse(e.data)); schedule(); });
   on("snapshot", (d) => {
-    if (!S.ready) { setTimeout(loadApprovals); setTimeout(loadQueue); setInterval(loadQueue, 5000); }
+    if (!S.ready) { setTimeout(loadApprovals); setTimeout(loadQueue); setInterval(() => { if (queueShown()) loadQueue(); }, 5000); }
     S.runs = new Map([...d.running, ...d.history].map((r) => [r.id, r]));
     Object.assign(S, { sessions: d.sessions, stats: d.stats, config: d.config, host: d.host, version: d.version, paths: d.paths, linkTtl: d.linkTtl, ready: true });
     if (d.device) S.device = { static: d.device.static, sample: d.device.sample, history: d.device.history || [] };
@@ -330,7 +375,7 @@ function connect() {
   on("maintenance", (m) => { maint = m; maintSeq++; });
   on("approval", () => loadApprovals());
   // The job queue (Testor.Jobs.queue): fetched on a job's change, and every 5 s for the agents' load.
-  on("job", () => loadQueue());
+  on("job", () => { if (queueShown()) loadQueue(); });
   on("device", (d) => { S.device.sample = d.sample; S.device.history = [...S.device.history, d.point].slice(-360); });
   on("device_static", (st) => { S.device.static = st; });
   // Agents' machines (Testor.Nodes): the same stats, by node.
@@ -341,7 +386,8 @@ function connect() {
   es.onerror = () => {
     if (es.readyState !== EventSource.CLOSED) return setConn("reconnecting");
     setConn("down");
-    setTimeout(connect, retryMs);
+    // Hidden: it reconnects when shown again (the visibilitychange handler).
+    setTimeout(() => { if (globalES === es) { globalES = null; if (!document.hidden) connect(); } }, retryMs);
     retryMs = Math.min(retryMs * 2, 30000);
   };
 }
@@ -355,7 +401,8 @@ function parseRoute() {
   if (h.startsWith("maintenance")) return { name: "maintenance" };
   if (h.startsWith("device")) return { name: "device", node: decodeURIComponent(h.slice(7)) || null };
   if (h.startsWith("hub")) return { name: "hub" };
-  return { name: "runs" };
+  const tab = h.startsWith("runs/") ? h.slice(5) : "";
+  return { name: "runs", tab: RUN_TABS.includes(tab) ? tab : "overview" };
 }
 function enter() {
   if (runES) { runES.close(); runES = null; }
@@ -368,7 +415,7 @@ function enter() {
   if (route.name === "shots") { app.innerHTML = `<div id="shots-view"></div>`; shotsDirty = true; }
   if (route.name === "artifacts") { app.innerHTML = `<div id="arts-view"></div>`; artsDirty = true; }
   if (route.name === "maintenance") { app.innerHTML = `<div id="maint-view"></div>`; loadMaint(); }
-  if (route.name === "runs") app.innerHTML = `<div id="runs-view"></div>`;
+  if (route.name === "runs") { app.innerHTML = `<div id="runs-view"></div>`; if (queueShown()) loadQueue(); }
   if (route.name === "hub") { app.innerHTML = `<div id="hub-view"></div>`; loadHub(); }
   schedule();
 }
@@ -414,37 +461,49 @@ function renderRuns() {
   const all = [...S.runs.values()].sort((a, b) => (a.id < b.id ? 1 : -1));
   const running = all.filter((r) => r.status === "running");
   const history = all.filter((r) => r.status !== "running");
+  const waiting = S.queue ? S.queue.jobs.filter((j) => j.status === "queued").length : 0;
+  const tab = route.tab || "overview";
+  const focus = document.activeElement?.id;
+  const count = (n, hot) => (n ? `<span class="count${hot ? " hot" : ""}">${n}</span>` : "");
+  const tabs = `<nav class="tabs">${[
+    ["overview", "Overview", count(running.length + S.sessions.length, true)],
+    ["queue", "Queue", count(waiting, true)],
+    ["latest", "Latest"],
+    ["history", "History", count(history.length)],
+    ["storage", "Storage"]
+  ].map(([id, label, extra = ""]) => `<a href="#/${id === "overview" ? "" : `runs/${id}`}" class="${tab === id ? "on" : ""}">${label}${extra}</a>`).join("")}</nav>`;
+  const body = tab === "queue" ? queueSection() || `<div class="panel empty">No agent or job yet.</div>`
+    : tab === "latest" ? latestTab(all)
+    : tab === "history" ? historyTab(all, history)
+    : tab === "storage" ? storageTab()
+    : overviewTab(running, history, waiting);
+
+  paint($("#runs-view"), tabs + body, () => {
+    app.querySelectorAll("[data-run]").forEach((el) => el.addEventListener("click", () => { location.hash = `#/run/${encodeURIComponent(el.dataset.run)}`; }));
+    app.querySelectorAll("[data-device]").forEach((el) => el.addEventListener("click", () => { location.hash = el.dataset.device ? `#/device/${el.dataset.device}` : "#/device"; }));
+    app.querySelectorAll("[data-cancel]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); cancelRun(el.dataset.cancel); }));
+    // A node's tag opens its device page, not the run its row or card belongs to.
+    app.querySelectorAll("a.tag.node").forEach((el) => el.addEventListener("click", (e) => e.stopPropagation()));
+    for (const key of ["project", "kind", "status", "node"]) $(`#f-${key}`)?.addEventListener("change", (e) => { filters[key] = e.target.value; schedule(); });
+    $("#f-q")?.addEventListener("input", (e) => { filters.q = e.target.value; schedule(); });
+    if (focus === "f-q" && $("#f-q")) { const f = $("#f-q"); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+  });
+}
+
+// The first tab: what is happening now. What is running, the last day at a glance, each
+// machine's load (compact), and a word when jobs wait in the queue.
+function overviewTab(running, history, waiting) {
   const day = history.filter((r) => Date.now() - Date.parse(r.startedAt) < 86400000);
   const passed = day.filter((r) => r.status === "passed").length, failed = day.filter((r) => r.status === "failed").length;
-  const projects = [...new Set(all.map((r) => r.project))].sort();
-  const kinds = [...new Set(all.map((r) => r.kind))].sort();
-  const nodes = [...new Set(all.map(nodeOf))].sort();
-  const rows = history.filter((r) =>
-    (!filters.project || r.project === filters.project) && (!filters.kind || r.kind === filters.kind) &&
-    (!filters.status || r.status === filters.status) && (!filters.node || nodeOf(r) === filters.node) &&
-    (!filters.q || `${r.command} ${r.error ?? ""} ${r.id}`.toLowerCase().includes(filters.q.toLowerCase())));
-  const latest = new Map();
-  for (const r of all) { const k = `${r.project}\u0000${r.kind}`; if (!latest.has(k)) latest.set(k, r); }
-  const byProject = new Map();
-  for (const r of latest.values()) byProject.set(r.project, [...(byProject.get(r.project) || []), r]);
-  const st = S.stats, cfg = S.config;
-  const focus = document.activeElement?.id;
-
-  paint($("#runs-view"), `
-  <div class="tiles">
+  return `
+  <div class="tiles compact">
     <div class="tile"><div class="label">Running now</div><div class="value">${running.length + S.sessions.length}</div>
-      <div class="sub">${S.sessions.length ? `${S.sessions.length} unrecorded session${S.sessions.length > 1 ? "s" : ""}` : "recorded runs"}</div></div>
+      <div class="sub">${S.sessions.length ? `${S.sessions.length} unrecorded session${S.sessions.length > 1 ? "s" : ""}` : "recorded runs"}${waiting ? ` · <a href="#/runs/queue">${waiting} waiting</a>` : ""}</div></div>
     <div class="tile"><div class="label">Last 24 h</div><div class="value">${day.length} runs</div>
       <div class="sub"><span style="color:var(--green)">${passed} passed</span> · <span style="color:var(--red)">${failed} failed</span></div>
       <div class="bar">${day.length ? `<span style="width:${100 * passed / day.length}%;background:var(--green)"></span><span style="width:${100 * failed / day.length}%;background:var(--red)"></span>` : ""}</div></div>
-    <div class="tile"><div class="label">Last run</div><div class="value" style="font-size:16px">${history[0] ? `${badge(history[0].status)} ${esc(history[0].project)}` : "–"}</div>
+    <div class="tile"><div class="label">Last run</div><div class="value" style="font-size:15px">${history[0] ? `${badge(history[0].status)} ${esc(history[0].project)}` : "–"}</div>
       <div class="sub">${history[0] ? `${esc(history[0].kind)} · ${ago(history[0].endedAt ?? history[0].startedAt)}` : ""}</div></div>
-    <div class="tile"><div class="label">Screenshots</div><div class="value">${st?.screenshots?.count ?? "–"}</div>
-      <div class="sub">${bytes(st?.screenshots?.bytes)} of ${cfg.screenshots.maxTotalMB} MB · kept ${cfg.screenshots.maxAgeDays} d</div></div>
-    <div class="tile"><div class="label">Artifacts</div><div class="value">${st?.artifacts ? `${st.artifacts.runs} runs` : "–"}</div>
-      <div class="sub">${bytes(st?.artifacts?.bytes)} of ${cfg.artifacts.maxTotalMB} MB · kept ${cfg.artifacts.maxAgeDays} d</div></div>
-    <div class="tile"><div class="label">Disk free</div><div class="value">${st?.disk ? bytes(st.disk.free) : "–"}</div>
-      <div class="sub">${st?.disk ? `of ${bytes(st.disk.total)}` : ""}</div></div>
   </div>
   ${deviceStrip()}
 
@@ -471,17 +530,30 @@ function renderRuns() {
         <div class="meta">pid ${p.pid} · not started through run.ps1, so no log or screenshots</div>
       </div>`).join("")}
   </div>` : `<div class="panel empty">Nothing is running.</div>`}
+  ${waiting ? `<div class="panel note">⏳ ${waiting} job${waiting > 1 ? "s" : ""} waiting in the queue · <a href="#/runs/queue">see why</a></div>` : ""}`;
+}
 
-  ${queueSection()}
-
-  <h2>Latest by task</h2>
-  <div class="panel">${byProject.size ? `<div class="board">${[...byProject.entries()].sort().map(([project, list]) => `
+function latestTab(all) {
+  const latest = new Map();
+  for (const r of all) { const k = `${r.project}\u0000${r.kind}`; if (!latest.has(k)) latest.set(k, r); }
+  const byProject = new Map();
+  for (const r of latest.values()) byProject.set(r.project, [...(byProject.get(r.project) || []), r]);
+  return `<div class="panel">${byProject.size ? `<div class="board">${[...byProject.entries()].sort().map(([project, list]) => `
     <b>${esc(project)}</b><div class="chips">${list.sort((a, b) => a.kind.localeCompare(b.kind)).map((r) =>
       `<a class="chip" href="#/run/${encodeURIComponent(r.id)}" title="${esc(r.status)} · ${esc(when(r.startedAt))} · on ${esc(nodeOf(r))}"><i style="background:${color(r.status)}"></i>${esc(r.kind)} <small>${r.status === "running" ? dur(elapsed(r)) : ago(r.endedAt ?? r.startedAt)}</small></a>`).join("")}</div>`).join("")}</div>`
-    : `<div class="empty">No runs yet.</div>`}</div>
+    : `<div class="empty">No runs yet.</div>`}</div>`;
+}
 
-  <h2>History</h2>
-  <div class="filters">
+function historyTab(all, history) {
+  const cfg = S.config;
+  const projects = [...new Set(all.map((r) => r.project))].sort();
+  const kinds = [...new Set(all.map((r) => r.kind))].sort();
+  const nodes = [...new Set(all.map(nodeOf))].sort();
+  const rows = history.filter((r) =>
+    (!filters.project || r.project === filters.project) && (!filters.kind || r.kind === filters.kind) &&
+    (!filters.status || r.status === filters.status) && (!filters.node || nodeOf(r) === filters.node) &&
+    (!filters.q || `${r.command} ${r.error ?? ""} ${r.id}`.toLowerCase().includes(filters.q.toLowerCase())));
+  return `<div class="filters">
     <select id="f-project"><option value="">All projects</option>${projects.map((p) => `<option ${p === filters.project ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>
     <select id="f-kind"><option value="">All types</option>${kinds.map((k) => `<option ${k === filters.kind ? "selected" : ""}>${esc(k)}</option>`).join("")}</select>
     <select id="f-status"><option value="">Any status</option>${["passed", "failed", "aborted", "cancelled"].map((k) => `<option ${k === filters.status ? "selected" : ""}>${k}</option>`).join("")}</select>
@@ -503,16 +575,19 @@ function renderRuns() {
         <td>${specCell(r.summary)}${scoreChip(r.mutation)}${coverageChip(r.coverage)}</td>
         <td>${shotCell(r.screenshots)}</td>
         <td class="hide-sm">${r.artifacts ? `<span class="tag">${r.artifacts} file${r.artifacts > 1 ? "s" : ""}</span>` : `<span class="muted">–</span>`}</td>
-      </tr>`).join("")}</tbody></table>` : `<div class="empty">No finished runs${filters.project || filters.kind || filters.status || filters.node || filters.q ? " match the filters" : " yet"}.</div>`}</div>`, () => {
-    app.querySelectorAll("[data-run]").forEach((el) => el.addEventListener("click", () => { location.hash = `#/run/${encodeURIComponent(el.dataset.run)}`; }));
-    app.querySelectorAll("[data-device]").forEach((el) => el.addEventListener("click", () => { location.hash = el.dataset.device ? `#/device/${el.dataset.device}` : "#/device"; }));
-    app.querySelectorAll("[data-cancel]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); cancelRun(el.dataset.cancel); }));
-    // A node's tag opens its device page, not the run its row or card belongs to.
-    app.querySelectorAll("a.tag.node").forEach((el) => el.addEventListener("click", (e) => e.stopPropagation()));
-    for (const key of ["project", "kind", "status", "node"]) $(`#f-${key}`)?.addEventListener("change", (e) => { filters[key] = e.target.value; schedule(); });
-    $("#f-q").addEventListener("input", (e) => { filters.q = e.target.value; schedule(); });
-    if (focus === "f-q") { const f = $("#f-q"); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
-  });
+      </tr>`).join("")}</tbody></table>` : `<div class="empty">No finished runs${filters.project || filters.kind || filters.status || filters.node || filters.q ? " match the filters" : " yet"}.</div>`}</div>`;
+}
+
+function storageTab() {
+  const st = S.stats, cfg = S.config;
+  return `<div class="tiles">
+    <div class="tile"><div class="label">Screenshots</div><div class="value">${st?.screenshots?.count ?? "–"}</div>
+      <div class="sub">${bytes(st?.screenshots?.bytes)} of ${cfg.screenshots.maxTotalMB} MB · kept ${cfg.screenshots.maxAgeDays} d · <a href="#/shots">open</a></div></div>
+    <div class="tile"><div class="label">Artifacts</div><div class="value">${st?.artifacts ? `${st.artifacts.runs} runs` : "–"}</div>
+      <div class="sub">${bytes(st?.artifacts?.bytes)} of ${cfg.artifacts.maxTotalMB} MB · kept ${cfg.artifacts.maxAgeDays} d · <a href="#/artifacts">open</a></div></div>
+    <div class="tile"><div class="label">Disk free</div><div class="value">${st?.disk ? bytes(st.disk.free) : "–"}</div>
+      <div class="sub">${st?.disk ? `of ${bytes(st.disk.total)} · <a href="#/maintenance">reclaim space</a>` : ""}</div></div>
+  </div>`;
 }
 
 async function cancelRun(id) {
@@ -752,7 +827,8 @@ function renderMaint() {
       <button id="m-scan" style="margin-left:auto" ${busy ? "disabled" : ""}>${maint.scanning ? "Scanning…" : scan ? "Scan again" : "Scan"}</button></div>
     ${maint.enabled === false ? `<div class="warn" style="margin-top:8px">Cleaning is off: a scan only measures. To clean from here, set <span class="mono">"maintenance": { "enabled": true }</span> in ${esc(S.paths?.home ?? "")}${sep()}config.json.</div>` : ""}
     ${maint.error ? `<div style="color:var(--red);margin-top:8px">${esc(maint.error)}</div>` : ""}
-    ${last ? `<div class="muted" style="margin-top:6px">Last cleaning ${ago(last.at)}: freed ${bytes(last.freed)}${lastErrors ? ` · some files could not be removed (in use?): ${esc(last.targets.flatMap((t) => t.errors).slice(0, 3).join("; "))}` : ""}</div>` : ""}
+    ${maint.settings?.autoCleanHours > 0 ? `<div class="muted" style="margin-top:6px">Every ${maint.settings.autoCleanHours} h, project snapshots idle for ${maint.settings.snapshotIdleDays} days are deleted on their own while nothing runs (<span class="mono">maintenance.autoCleanHours</span>; 0 turns it off).</div>` : ""}
+    ${last ? `<div class="muted" style="margin-top:6px">Last cleaning${last.auto ? " (on its own)" : ""} ${ago(last.at)}: freed ${bytes(last.freed)}${lastErrors ? ` · some files could not be removed (in use?): ${esc(last.targets.flatMap((t) => t.errors).slice(0, 3).join("; "))}` : ""}</div>` : ""}
   </div>
   <h2>Targets${scan ? ` <span class="plain muted">· scanned ${ago(scan.at)}</span>` : ""}</h2>
   ${scan ? (scan.targets.length ? `<div class="panel"><table>
@@ -863,12 +939,16 @@ function devStrip(dev, name) {
   const s = dev.sample;
   if (!s) return "";
   const m = memInfo(dev), net = netTotals(dev), link = name && name !== S.host ? encodeURIComponent(name) : "";
-  return `${name ? `<div class="dev-node">${esc(name)}${name === S.host ? ` <span class="muted">· testor</span>` : dev.online === false ? ` <span class="muted">· offline, seen ${ago(dev.seenAt)}</span>` : ""}</div>` : ""}<div class="dev-strip">
-    <div class="tile" data-device="${link}"><div class="label">CPU</div><div class="value">${pct(s.cpu)}</div><div class="sub">${s.processes ?? "–"} processes · ${s.threads ?? "–"} threads</div>${spark(hist("cpu", dev), { max: 100 })}</div>
-    <div class="tile" data-device="${link}"><div class="label">Memory</div><div class="value">${m ? pct(m.pct) : "–"}</div><div class="sub">${m ? `${bytes(m.used)} of ${bytes(m.total)}` : ""}</div>${spark(hist("mem", dev), { max: 100, color: "var(--amber)" })}</div>
-    <div class="tile" data-device="${link}"><div class="label">GPU</div><div class="value">${pct(s.gpu?.util)}</div><div class="sub">${esc(dev.static?.gpus?.[0]?.name ?? "")}</div>${spark(hist("gpu", dev), { max: 100, color: "var(--green)" })}</div>
-    <div class="tile" data-device="${link}"><div class="label">Disk</div><div class="value">${pct(s.disk?.active)}</div><div class="sub">${diskIO(s.disk)}</div>${spark(hist("diskActive", dev), { max: 100, color: "var(--red)" })}</div>
-    <div class="tile" data-device="${link}"><div class="label">Network</div><div class="value" style="font-size:18px">↓ ${rate(net.rx)}</div><div class="sub">↑ ${rate(net.tx)}</div>${spark(dev.history.map((p) => (p.netRx || 0) + (p.netTx || 0)))}</div>
+  // A disk without a busy share (macOS) shows its throughput instead.
+  const busy = s.disk?.active != null || dev.history.some((p) => p.diskActive != null);
+  const diskNow = (s.disk?.read ?? 0) + (s.disk?.write ?? 0) || s.disk?.io;
+  const tile = (label, value, sub, chart) => `<div class="tile" data-device="${link}"><div class="head"><span class="label">${label}</span><span class="value">${value}</span></div><div class="sub" title="${esc(sub.replace(/<[^>]+>/g, ""))}">${sub}</div>${chart}</div>`;
+  return `${name ? `<div class="dev-node">${esc(name)}${name === S.host ? ` <span class="muted">· testor</span>` : dev.online === false ? ` <span class="muted">· offline, seen ${ago(dev.seenAt)}</span>` : ""}</div>` : ""}<div class="dev-strip compact">
+    ${tile("CPU", pct(s.cpu), `${s.processes ?? "–"} processes${s.threads != null ? ` · ${s.threads} threads` : ""}`, spark(hist("cpu", dev), { max: 100 }))}
+    ${tile("Memory", m ? pct(m.pct) : "–", m ? `${bytes(m.used)} of ${bytes(m.total)}` : "waiting for the machine's details", spark(hist("mem", dev), { max: 100, color: "var(--amber)" }))}
+    ${tile("GPU", pct(s.gpu?.util), esc(dev.static?.gpus?.[0]?.name ?? ""), spark(hist("gpu", dev), { max: 100, color: "var(--green)" }))}
+    ${tile("Disk", busy ? pct(s.disk?.active) : rate(diskNow), diskIO(s.disk), busy ? spark(hist("diskActive", dev), { max: 100, color: "var(--red)" }) : spark(dev.history.map((p) => (p.diskRead ?? 0) + (p.diskWrite ?? 0)), { color: "var(--red)" }))}
+    ${tile("Network", `↓ ${rate(net.rx)}`, `↑ ${rate(net.tx)}`, spark(dev.history.map((p) => (p.netRx || 0) + (p.netTx || 0))))}
   </div>`;
 }
 function runUsage(run) {

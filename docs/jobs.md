@@ -167,6 +167,18 @@ busy or gone), or at once when an overloaded agent passed it on. With a main mac
 standby one, the main one runs everything until it is overloaded or busy, and the standby one
 picks up the rest.
 
+### Cleaning up workspaces
+
+Each job's snapshot (or clone) stays in `<home>/workspaces/<project>[@<worktree>]` with its
+dependencies, ready for the next job. An agent deletes the ones no job used for
+`cleanup.idleDays` (3), once every `cleanup.everyHours` (24, the first time when it starts), while
+no job runs; the next job writes the snapshot, or clones the repository, again. Only a project's
+default workspace goes, never one set with `workspace`. Turn it off with `"cleanup": false`:
+
+```json
+{ "cleanup": { "everyHours": 24, "idleDays": 3 } }
+```
+
 ## Agents in containers and Kubernetes
 
 `ghcr.io/izaccavalheiro/testor-agent` is the agent as an image (linux/amd64 and linux/arm64,

@@ -19,28 +19,37 @@ dashboard as it is in this version.
 
 ![The runs page: tiles, the device strip, a run in progress and the latest result of each task](/img/dashboard/runs.png)
 
-The front page answers "what is happening on this machine?":
+The front page answers "what is happening?" in tabs. Only the tab on screen is drawn, the queue
+is fetched only while a tab showing it is, and a browser tab hidden for a minute lets go of the
+live stream (testor then samples its machines lightly); back in view, it catches up.
 
-- **Tiles**: what runs now, the last 24 hours (passed and failed, as a bar), the last run, and
-  how much the screenshots, the artifacts and the disk hold against their limits
+- **Overview**, the first tab:
+  - **Tiles**: what runs now (and how many jobs wait), the last 24 hours (passed and failed, as a
+    bar) and the last run.
+  - **The device strip**, one compact row per machine (testor's and each agent's): CPU, memory,
+    GPU, disk and network, each with the last minutes as a sparkline. A click opens the
+    [Device](#device) page.
+  - **Running now**: a card per run in progress with its command, the spec files done so far,
+    the spec it is on, its own CPU and memory, its last lines, and **Cancel**, which ends its
+    process tree after a confirmation ([run control](run-control.md)). Commands started outside
+    `run.ps1` show as *unrecorded*. A line below says when jobs wait in the queue.
+- **Queue**: the agents (idle, busy or overloaded, with their load), the jobs waiting and why,
+  and those running and where ([jobs and agents](jobs-and-agents.md)).
+- **Latest**: the last result of each project and task as a coloured chip; a click opens that
+  run.
+- **History**: every finished run (below).
+- **Storage**: how much the screenshots, the artifacts and the disk hold against their limits
   ([retention](retention-and-maintenance.md)).
-- **The device strip**: CPU, memory, GPU, disk and network, each with the last minutes as a
-  sparkline. A click opens the [Device](#device) page.
-- **Running now**: a card per run in progress with its command, the spec files done so far,
-  the spec it is on, its own CPU and memory, its last lines, and **Cancel**, which ends its
-  process tree after a confirmation ([run control](run-control.md)). Commands started outside
-  `run.ps1` show as *unrecorded*.
-- **Latest by task**: the last result of each project and task as a coloured chip; a click
-  opens that run.
 
-A toast in the corner says when a run starts and ends; a click opens it. The browser tab's
-title counts the runs in progress.
+Each tab has an address (`#/runs/queue`, `#/runs/history`, ...). A toast in the corner says
+when a run starts and ends; a click opens it. The browser tab's title counts the runs in
+progress.
 
 ### History
 
 ![The history: filters and one row per finished run](/img/dashboard/history.png)
 
-Every finished run, newest first, filtered by project, type and status, or searched by
+The **History** tab: every finished run, newest first, filtered by project, type and status, or searched by
 command, error or run id. A row shows the spec files that passed and failed, the line
 coverage (☂) and the mutation score (🧬) when the run had them, its screenshots (📷) and
 artifacts, and tags a [batch](jobs-and-agents.md) (*3 shards*) and each of its shards. A
@@ -143,7 +152,7 @@ the run it is about. **Approve** has testor do it as the agent; **Deny** drops i
 
 ![The runs page on a phone](/img/dashboard/phone-runs.png)
 
-On a narrow screen the header wraps, the tiles stack two by two, and wide tables scroll
+On a narrow screen the header wraps, the tiles and the device strip go three to a row, and wide tables scroll
 inside their panel. The dashboard follows the system's light or dark theme:
 
 ![The runs page in dark mode](/img/dashboard/dark.png)

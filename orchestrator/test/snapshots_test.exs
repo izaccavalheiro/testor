@@ -467,6 +467,15 @@ defmodule Testor.SnapshotsTest do
 
       assert {:error, "a job names a ref or a snapshot, not both"} =
                Jobs.enqueue(%{"project" => "app", "kind" => "test", "snapshot" => id, "ref" => "main"}, "ada")
+
+      # One label as a string is a bad request, not a crash in the result cache's lookup.
+      assert {:error, text} =
+               Jobs.enqueue(
+                 %{"project" => "app", "kind" => "test", "snapshot" => id, "labels" => "macos"},
+                 "ada"
+               )
+
+      assert text =~ "labels"
     end
 
     test "the queue waits a moment for the agent that ran the project last" do

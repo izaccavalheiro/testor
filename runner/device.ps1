@@ -133,6 +133,28 @@ if ($IsWindows) {
     $clean = @{}; foreach ($k in $out.Keys) { if ($null -ne $out[$k]) { $clean[$k] = $out[$k] } }; $clean
   }
 
+  # A plist's top dictionary (diskutil info -plist) as a table: strings, numbers, true/false.
+  function Plist([string]$text) {
+    $table = @{}
+    try {
+      $dict = ([xml]$text).plist.dict
+      $nodes = @($dict.ChildNodes)
+      for ($i = 0; $i -lt $nodes.Count - 1; $i++) {
+        if ($nodes[$i].Name -ne "key") { continue }
+        $v = $nodes[$i + 1]
+        $table[$nodes[$i].InnerText] = switch ($v.Name) { "true" { $true } "false" { $false } "integer" { [long]$v.InnerText } default { $v.InnerText } }
+      }
+    } catch { }
+    $table
+  }
+  # macOS: bytes read and written since boot by every disk (IOBlockStorageDriver's statistics).
+  function MacDiskBytes {
+    $read = 0L; $write = 0L
+    foreach ($m in [regex]::Matches((Run ioreg @("-c", "IOBlockStorageDriver", "-r", "-k", "Statistics", "-d", "1")), '"Bytes \((Read|Write)\)"=(\d+)')) {
+      if ($m.Groups[1].Value -eq "Read") { $read += [long]$m.Groups[2].Value } else { $write += [long]$m.Groups[2].Value }
+    }
+    @{ read = $read; write = $write }
+  }
   function Get-NodeStatic {
     $pwshVersion = $PSVersionTable.PSVersion.ToString()
     if ($mac) {
@@ -141,8 +163,19 @@ if ($IsWindows) {
       $gpus = @()
       $profile = Run system_profiler @("SPDisplaysDataType", "-json")
       if ($profile) {
-        try { $gpus = @(($profile | ConvertFrom-Json).SPDisplaysDataType | ForEach-Object { [ordered]@{ name = $(if ($_.sppci_model) { $_.sppci_model } else { $_._name }); driver = $_.spdisplays_vendor; vram = $_.spdisplays_vram } }) } catch { }
+        try { $gpus = @(($profile | ConvertFrom-Json).SPDisplaysDataType | ForEach-Object { [ordered]@{ name = $(if ($_.sppci_model) { $_.sppci_model } else { $_._name }); driver = "$($_.spdisplays_vendor)" -replace "^sppci_vendor_", ""; vram = $_.spdisplays_vram } }) } catch { }
       }
+      # The physical disks (diskutil list physical): model, SSD or not, bus and size.
+      $disks = @(foreach ($m in [regex]::Matches((Run diskutil @("list", "physical")), "(?m)^/dev/(disk\d+)")) {
+        $info = Plist (Run diskutil @("info", "-plist", $m.Groups[1].Value))
+        if ($info.Count) {
+          [ordered]@{
+            name = $(if ($info.MediaName) { $info.MediaName } else { "$($m.Groups[1].Value) ($($info.BusProtocol))" })
+            media = $(if ($info.SolidState) { "SSD" } else { "HDD" }); bus = $info.BusProtocol; size = $info.TotalSize
+            health = $(if ($info.SMARTStatus) { $info.SMARTStatus } else { $null })
+          }
+        }
+      })
       $div = { param($v, $d) if ($null -ne $v) { [long][math]::Floor($v / $d) } else { $null } }
       return [ordered]@{
         type = "static"; host = [Net.Dns]::GetHostName(); platform = "macos"
@@ -159,7 +192,7 @@ if ($IsWindows) {
           l2KB = & $div (Int (Sysctl "hw.l2cachesize")) 1024; l3KB = & $div (Int (Sysctl "hw.l3cachesize")) 1024
         }
         memory = [ordered]@{ total = $total; installed = $total; modules = @() }
-        gpus = $gpus; disks = @()
+        gpus = $gpus; disks = $disks
       }
     }
     $meminfo = Meminfo
@@ -263,6 +296,7 @@ if ($IsWindows) {
       foreach ($line in $vmOut -split "`n") { $p = $line -split ":", 2; if ($p.Count -eq 2) { $vm[$p[0].Trim()] = Int ($p[1].Trim().TrimEnd(".")) } }
       $available = ([long]$vm["Pages free"] + [long]$vm["Pages inactive"] + [long]$vm["Pages speculative"] + [long]$vm["Pages purgeable"]) * $page
       $procs = Get-Procs $elapsed
+      $bytes = MacDiskBytes
       # iostat -Id: per disk, KB/t, transfers and MB since boot.
       $io = 0
       $ioLines = @((Run iostat @("-Id")) -split "`n" | Where-Object { $_.Trim() })
@@ -282,8 +316,18 @@ if ($IsWindows) {
           available = $available; committed = $(if ($total) { $total - $available }); commitLimit = $total
           cache = [long]$vm["File-backed pages"] * $page; pagesPerSec = Rate "swaps" ([long]$vm["Swapins"] + [long]$vm["Swapouts"]) $elapsed
         }
-        disk = [ordered]@{ read = $null; write = $null; io = Rate "io" $io $elapsed; active = $null }
+        disk = [ordered]@{ read = Rate "disk:read" $bytes.read $elapsed; write = Rate "disk:write" $bytes.write $elapsed; io = Rate "io" $io $elapsed; active = $null }
         network = $network
+      }
+      # The GPU's busy share and the memory it uses (ioreg's IOAccelerator), with the full sample
+      # as on Windows.
+      if ($full) {
+        $accel = Run ioreg @("-r", "-d", "1", "-c", "IOAccelerator")
+        $util = [regex]::Match($accel, '"Device Utilization %"=(\d+)')
+        $used = [regex]::Match($accel, '"In use system memory"=(\d+)')
+        if ($util.Success) {
+          $out.gpu = [ordered]@{ util = [double]$util.Groups[1].Value; engines = [ordered]@{}; dedicated = 0; shared = $(if ($used.Success) { [double]$used.Groups[1].Value } else { 0 }) }
+        }
       }
       # ps reports a process's CPU as a share of one core; the machine's is a share of all.
       if ($full) { foreach ($p in $procs) { $p.cpu = [math]::Round($p.cpu / $threads, 1) } }
@@ -407,6 +451,8 @@ while ($true) {
     if ($body.Count) {
       $answer = Send-Report $body
       if ($null -ne $answer.full) { $full = [bool]$answer.full }
+      # testor has no static of this machine (it restarted): it goes with the next report.
+      if ($answer.static -eq $true -and -not $body.static) { $staticAt = $null }
       if ($answer.intervalMs -ge 1000) { $intervalMs = [int]$answer.intervalMs }
     }
   } catch {

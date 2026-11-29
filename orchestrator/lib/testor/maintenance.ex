@@ -20,12 +20,20 @@ defmodule Testor.Maintenance do
   made on what the scan showed) and nothing running: no recorded run, no PowerShell session in
   the workspaces, no scan. It deletes in a task, publishes the result and scans again. State
   changes are published as `maintenance` on the "global" topic.
+
+  On its own, every `maintenance.autoCleanHours` (24; 0 turns it off), the first time 10 minutes
+  after the start, it deletes the project snapshots a scan would suggest (no run for
+  `snapshotIdleDays`, 3), whether or not `maintenance.enabled` is set: they are made again by
+  the next upload. While something runs it tries again every 10 minutes. The result is the last
+  cleaning, marked `"auto": true`.
   """
   use GenServer
   require Logger
   alias Testor.{Config, Events, Files, OS, Sessions, Store}
 
   @day 86_400
+  @first_auto :timer.minutes(10)
+  @auto_retry :timer.minutes(10)
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -41,7 +49,10 @@ defmodule Testor.Maintenance do
   # --- server --------------------------------------------------------------------------------
 
   @impl true
-  def init(nil), do: {:ok, %{scan: nil, plans: %{}, task: nil, doing: nil, last_clean: nil, error: nil}}
+  def init(nil) do
+    Process.send_after(self(), :auto, @first_auto)
+    {:ok, %{scan: nil, plans: %{}, task: nil, doing: nil, last_clean: nil, error: nil}}
+  end
 
   @impl true
   def handle_call(:state, _from, state), do: {:reply, public(state), state}
@@ -78,6 +89,43 @@ defmodule Testor.Maintenance do
   end
 
   @impl true
+  # The daily round: the next one is scheduled, this one tried now.
+  def handle_info(:auto, state) do
+    hours = settings()["autoCleanHours"]
+    on = is_number(hours) and hours > 0
+    Process.send_after(self(), :auto, if(on, do: round(hours * 3_600_000), else: :timer.hours(1)))
+    if on, do: send(self(), :auto_try)
+    {:noreply, state}
+  end
+
+  def handle_info(:auto_try, state) do
+    if state.doing != nil or busy?() do
+      Process.send_after(self(), :auto_try, @auto_retry)
+      {:noreply, state}
+    else
+      settings = settings()
+
+      task =
+        Task.Supervisor.async_nolink(Testor.TaskSupervisor, fn ->
+          # Only the snapshots are looked at: measuring the caches and temp is not needed here.
+          places = places(OS.family(), &System.get_env/1, System.user_home!(), System.tmp_dir())
+
+          idle =
+            for t <- snapshots(Store.all(), settings, System.os_time(:second), places), t["suggested"], do: t
+
+          if idle != [],
+            do: Logger.info("maintenance: cleaning on its own #{Enum.map_join(idle, ", ", & &1["id"])}")
+
+          idle
+          |> Map.new(&{&1["id"], &1.remove})
+          |> remove(Map.new(idle, &{&1["id"], &1["bytes"]}))
+          |> Map.put("auto", true)
+        end)
+
+      {:noreply, publish(%{state | task: task.ref, doing: :clean, error: nil})}
+    end
+  end
+
   def handle_info({ref, result}, %{task: ref} = state) do
     Process.demonitor(ref, [:flush])
     state = %{state | task: nil}
@@ -91,8 +139,10 @@ defmodule Testor.Maintenance do
 
       :clean ->
         Logger.info("maintenance: freed #{result["freed"]} bytes")
-        # What the scan showed is gone: measure again.
-        {:noreply, start_scan(%{state | doing: nil, last_clean: result, scan: nil, plans: %{}})}
+        state = %{state | doing: nil, last_clean: result, scan: nil, plans: %{}}
+        # What the scan showed is gone: measure again, after a cleaning someone chose. One on its
+        # own leaves the next scan to whoever looks (measuring every cache takes a while).
+        {:noreply, if(result["auto"], do: publish(state), else: start_scan(state))}
     end
   end
 

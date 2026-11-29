@@ -6,7 +6,14 @@ defmodule Testor.Config do
     "artifacts" => %{"maxAgeDays" => 7, "maxTotalMB" => 2048, "maxRunMB" => 256},
     "runs" => %{"maxRuns" => 500, "maxAgeDays" => 30},
     "cleanupIntervalMinutes" => 30,
-    "maintenance" => %{"enabled" => false, "tempMinAgeDays" => 7, "snapshotIdleDays" => 14},
+    # autoCleanHours: every so many hours (0: never) the project snapshots idle for
+    # snapshotIdleDays go on their own (Testor.Maintenance), while nothing runs.
+    "maintenance" => %{
+      "enabled" => false,
+      "tempMinAgeDays" => 7,
+      "snapshotIdleDays" => 3,
+      "autoCleanHours" => 24
+    },
     # Jobs (Testor.Jobs): off until enabled; an agent's lease lasts leaseSeconds without a
     # heartbeat, and a job is tried maxAttempts times when its agents stop answering.
     # warmSeconds: how long a queued job waits for the agent that ran its project last.

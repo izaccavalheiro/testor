@@ -4,8 +4,9 @@ defmodule Testor.Nodes do
   the shape `Testor.Device` keeps for testor's own machine: `static`, the latest `sample` and a
   history of points for the dashboard's sparklines. A node is named by its agent user.
 
-  An agent sends `PUT /api/v1/agent/device` with `static` (at its start, then hourly) and a
-  `sample`; the answer says how to sample next: full every #{3} s while someone watches the
+  An agent sends `PUT /api/v1/agent/device` with `static` (at its start, then hourly, and when
+  the answer has `"static": true`: testor has none, after a restart) and a `sample`; the
+  answer says how to sample next: full every #{3} s while someone watches the
   dashboard, light every #{15} s otherwise, as `Testor.Device` does here. A sample's `jobs`
   map the jobs running there (by job id) to their process tree's CPU and memory.
 
@@ -80,7 +81,10 @@ defmodule Testor.Nodes do
 
     nodes = nodes |> Map.put(name, %{node | seen: now}) |> forget(now)
     watched = Events.subscribers("global") > 0
-    {:reply, %{"full" => watched, "intervalMs" => if(watched, do: @watched_ms, else: @idle_ms)}, nodes}
+    answer = %{"full" => watched, "intervalMs" => if(watched, do: @watched_ms, else: @idle_ms)}
+    # Without its static (testor restarted since the agent sent it), the next report brings it.
+    answer = if node.static, do: answer, else: Map.put(answer, "static", true)
+    {:reply, answer, nodes}
   end
 
   def handle_call(:reset, _from, _nodes), do: {:reply, :ok, %{}}

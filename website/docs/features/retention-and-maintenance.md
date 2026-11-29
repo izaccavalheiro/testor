@@ -29,7 +29,7 @@ Testing fills the disk outside testor's folder too: each project snapshot keeps 
 
 | Target | What | Suggested when |
 | ------ | ---- | -------------- |
-| `snapshot:<project>` | a project's snapshot folder | no run of it started for `snapshotIdleDays` (14) |
+| `snapshot:<project>` | a project's snapshot folder | no run of it started for `snapshotIdleDays` (3) |
 | `temp` | entries of the user's temporary folder older than `tempMinAgeDays` (7) | always listed |
 | `cache:npm`, `cache:pip`, `cache:go`, `cache:cargo` | the tools' caches (their environment variables honoured) | listed with their size |
 | `browsers:playwright` | Playwright browser builds a newer build of the same browser replaces | when one exists |
@@ -42,6 +42,20 @@ Deleting is **off by default**. Turn it on in `config.json`:
 
 Then pick targets, confirm, and testor deletes them in the background, reports what it freed
 and what it could not delete, and measures again.
+
+### On its own, daily
+
+Project snapshots are made again by the next upload, so testor deletes the suggested ones on its
+own every `maintenance.autoCleanHours` (24), the first time 10 minutes after it starts, whether
+or not `maintenance.enabled` is set. It waits while anything runs (trying again every 10
+minutes), and the Maintenance page shows the result as the last cleaning. Nothing else is
+deleted on its own. Turn it off with:
+
+```json
+{ "maintenance": { "autoCleanHours": 0 } }
+```
+
+Agents clean their own workspaces the same way: see [jobs and agents](jobs-and-agents.md) (`cleanup` in `agent.json`).
 
 ## Safety rules
 

@@ -73,7 +73,8 @@ $token = if ($env:TESTOR_TOKEN) { $env:TESTOR_TOKEN } elseif ($env:TESTOR_TOKEN_
 $headers = @{ Authorization = "Bearer $token" }
 $project = if ($opts.project) { $opts.project } elseif ($client.project) { $client.project } else { Split-Path -Leaf $root }
 $kind = if ($opts.kind) { $opts.kind } elseif ($client.kind) { $client.kind } elseif ($command -eq "watch") { "watch" } else { "test" }
-$labels = if ($opts.labels.Count) { $opts.labels } elseif ($client.labels) { @($client.labels) } else { @() }
+# @(): a statement's output unrolls a one-label list into a string, which the API rejects.
+$labels = @(if ($opts.labels.Count) { $opts.labels } elseif ($client.labels) { $client.labels })
 # This worktree's name: jobs of two worktrees of one project run side by side.
 $workspace = if ($opts.workspace) { $opts.workspace } else {
   "wt-" + (([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($root)) | ForEach-Object { $_.ToString("x2") }) -join "").Substring(0, 12)
