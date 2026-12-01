@@ -269,10 +269,8 @@ defmodule Testor.Jobs do
   The oldest queued job `agent` (with `labels`) can take, leased to it: `{:ok, job}` or `:none`.
   `allow` says which projects the agent may take (an agent user restricted to projects);
   `instance` tells apart agents that share a user (pods of one chart), for the warm hint.
-  Options: `projects`, the ones the agent runs (nil: any), with its machine's load
-  (`Testor.Load`), let an overloaded agent leave a job to another that is idle and not
-  overloaded; `standby: true` (an overflow agent) takes a job only once it has waited
-  `execution.standbySeconds` (5) or an overloaded agent passed it on.
+  Options: `projects`, the ones the agent runs (nil: any), and `standby: true` (an overflow
+  agent); with the machine's load (`Testor.Load`) they decide who takes a job (`hold_back?/8`).
   """
   def lease(agent, labels, allow \\ fn _project -> true end, instance \\ nil, opts \\ []) do
     case Testor.Queue.config() do
@@ -521,10 +519,7 @@ defmodule Testor.Jobs do
               allow.(&1["project"]))
         )
         |> Enum.filter(&Enum.all?(&1["labels"], fn label -> label in labels end))
-        |> Enum.reject(&warm_elsewhere?(&1, who, now))
-        |> Enum.reject(&(over and hold?(&1, who, now, load)))
-        |> Enum.reject(&(opts.standby and not standby_may_take?(&1)))
-        |> Enum.reject(&slower_here?(&1, agent, who, jobs))
+        |> Enum.reject(&hold_back?(&1, agent, who, now, over, load, opts, jobs))
         |> Enum.min_by(&order/1, fn -> nil end)
 
       case candidate do
@@ -858,24 +853,23 @@ defmodule Testor.Jobs do
     other?
   end
 
-  # An overloaded agent takes no new job: it waits for another agent that is not overloaded
-  # (passed on), or, when every agent able to run it is overloaded, in the queue until one is
-  # not, for overload.maxWaitSeconds (900) at most; then the overloaded agent takes it after all.
-  defp hold?(job, who, now, load) do
-    max_wait = (Testor.Load.settings()["maxWaitSeconds"] || 900) * 1000
-    {:ok, created, _} = DateTime.from_iso8601(job["createdAt"])
-
+  # Who takes a job (docs/jobs.md, "Who takes a job"), in this order:
+  #
+  #   * a job with labels goes straight to an agent that has them: the first that asks;
+  #   * the agent that would finish it first among those with free CPU (not overloaded,
+  #     Testor.Load: 35% free by default), counting what a busy one runs now (Testor.Speed);
+  #   * otherwise an agent with free CPU: an overloaded one passes it to one that is idle;
+  #   * otherwise the first idle agent, overloaded or not, at once.
+  #
+  # Below those, a standby agent leaves a fresh job to the others, and a job waits a moment for
+  # the agent with its project's workspace warm.
+  defp hold_back?(job, agent, who, now, over, load, opts, jobs) do
     cond do
-      offload?(job, who, now, load) ->
-        true
-
-      DateTime.diff(DateTime.utc_now(), created, :millisecond) >= max_wait ->
-        :ets.delete(@warm, {:held, job["id"]})
-        false
-
-      true ->
-        :ets.insert(@warm, {{:held, job["id"]}, who, load})
-        true
+      job["labels"] not in [nil, []] -> false
+      slower_here?(job, agent, who, jobs) -> true
+      over -> offload?(job, who, now, load)
+      opts.standby and not standby_may_take?(job) -> true
+      true -> warm_elsewhere?(job, who, now)
     end
   end
 
@@ -898,15 +892,15 @@ defmodule Testor.Jobs do
     end
   end
 
-  # When each other agent able to take the job (seen in the last minute, its labels and
-  # projects, not overloaded) would be done with it: its estimate, after what it runs now.
+  # When each other agent able to take the job (seen in the last minute, its projects, not
+  # overloaded) would be done with it: its estimate, after what it runs now. Only jobs without
+  # labels get here (hold_back?/8), so any agent's labels do.
   defp finishes(job, who, jobs) do
     now = System.monotonic_time(:millisecond)
     now_s = System.os_time(:second)
 
-    for {{:agent, other}, at, labels, _slots, _busy} <- :ets.tab2list(@warm),
+    for {{:agent, other}, at, _labels, _slots, _busy} <- :ets.tab2list(@warm),
         other != who and now_s - at <= 60,
-        Enum.all?(job["labels"], &(&1 in labels)),
         not match?([{_, true, _}], :ets.lookup(@warm, {:load, other})),
         takes_project?(other, job["project"]),
         user = agent_user(other),
@@ -976,16 +970,12 @@ defmodule Testor.Jobs do
 
   defp why(%{"status" => "queued", "id" => id} = job) do
     reason =
-      case {:ets.lookup(@warm, {:held, id}), :ets.lookup(@warm, {:offload, id}),
-            :ets.lookup(@warm, {:faster, id})} do
-        {_, [{_, from, _}], _} ->
-          "passed on by #{from}, which is overloaded"
-
-        {[{_, from, _}], _, _} ->
-          "every agent able to run it is overloaded (#{from} too)"
-
-        {_, _, [{_, other, finish, slow, mine}]} ->
+      case {:ets.lookup(@warm, {:faster, id}), :ets.lookup(@warm, {:offload, id})} do
+        {[{_, other, finish, slow, mine}], _} ->
           "held for #{other}, done in about #{about(finish)} there against #{about(mine)} on #{slow}"
+
+        {_, [{_, from, _}]} ->
+          "passed on by #{from}, which has less than #{free_cpu()}% CPU free"
 
         _ ->
           nil
@@ -995,6 +985,8 @@ defmodule Testor.Jobs do
   end
 
   defp why(job), do: job
+
+  defp free_cpu, do: 100 - (Testor.Load.settings()["cpu"] || 100)
 
   defp about(ms) when ms < 120_000, do: "#{max(round(ms / 1000), 1)} s"
   defp about(ms), do: "#{Float.round(ms / 60_000, 1)} min"
@@ -1010,7 +1002,6 @@ defmodule Testor.Jobs do
   end
 
   defp offloaded(job, who) do
-    :ets.delete(@warm, {:held, job["id"]})
     :ets.delete(@warm, {:faster, job["id"]})
 
     case :ets.take(@warm, {:offload, job["id"]}) do

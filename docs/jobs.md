@@ -163,14 +163,32 @@ Each run it sends is also **signed by the agent** with a key of its own, which t
 the agent's user at its first lease: give every agent a user of its own (see
 [signed by the agent](attestation.md#signed-by-the-agent)).
 
+### Who takes a job
+
+When an agent asks for work, testor decides in this order whether it takes the oldest job it
+can (its labels and projects) or leaves it to another agent:
+
+1. **A job with labels goes straight to an agent that has them**: the first one that asks takes
+   it, whatever its load, its speed or `standby`. Pin a job to a machine with a label only it
+   has (`--labels windows`).
+2. **The agent that would finish it first, among those with CPU free** (35% by default, see
+   [overloaded machines](#overloaded-machines)): from each agent's past jobs of the project's
+   task, counting what a busy one still runs ([speed](#speed)).
+3. **An agent with CPU free**: one without leaves the job to an idle one that has it.
+4. **The first idle agent**: when no idle agent has CPU free, the first one that asks takes it
+   at once.
+
+Below those, a standby agent leaves a fresh job to the others for `standbySeconds`, and a job
+waits `warmSeconds` (2) for the idle agent that ran its project last (its workspace is warm).
+
 ### Overloaded machines
 
 An agent whose machine is overloaded leaves its next job to another agent. By default that is a
-CPU averaging 70% or more over a minute, so 30% stays free; change it, or add a memory limit, in
+CPU averaging 65% or more over a minute, so 35% stays free; change it, or add a memory limit, in
 `config.json` (`"overload": null` turns it off):
 
 ```json
-{ "execution": { "enabled": true, "overload": { "cpu": 70, "memory": 90, "seconds": 60, "maxWaitSeconds": 900 } } }
+{ "execution": { "enabled": true, "overload": { "cpu": 65, "memory": 90, "seconds": 60 } } }
 ```
 
 A machine is overloaded when, over the last `seconds` (60), its CPU averaged `cpu` percent or
@@ -181,14 +199,15 @@ elsewhere (so that agent needs its [device reports](#nodes-the-agents-machines))
 An overloaded agent takes no new job. One that another agent can take goes there: an agent
 waiting for work (it asked within the last 5 s) that is not overloaded, has the job's labels and
 runs its project (agents send the projects of their `agent.json` with each lease); that job
-records `offloadedFrom`, the agent that passed it on and its load. When every agent able to run
-a job is overloaded, the job waits in the queue until one is not, for `maxWaitSeconds` (900) at
-most; then an overloaded agent takes it after all, so nothing waits forever.
+records `offloadedFrom`, the agent that passed it on and its load. When no idle agent able to run
+a job has CPU free, the first idle one takes it at once, overloaded or not. A job with labels is
+never passed on.
 
 The dashboard's runs page shows the **Queue**: the agents seen in the last minute (idle, busy,
-overloaded, with their CPU and memory), the jobs waiting and why (passed on, or every agent
-overloaded), and the jobs leased or running and where. `GET /api/v1/queue` gives the same. A job meant for one kind of machine says so with
-labels (`"labels": ["windows"]`); without labels any agent with the project may take it. Brokers
+overloaded, with their CPU and memory), the jobs waiting and why (held for a faster agent,
+passed on), and the jobs leased or running and where. `GET /api/v1/queue` gives the same. A job meant for one kind of machine says so with
+labels (`"labels": ["windows"]`), and goes straight there; without labels any agent with the
+project may take it, in the order above. Brokers
 (`execution.queue`) choose agents themselves and do not offload.
 
 An agent meant for overflow only sets `"standby": true` in its `agent.json`: it takes a job once
@@ -220,8 +239,9 @@ divided by `1 + margin`: at once when that one is waiting for work, after the jo
 its own estimate) when it is busy. So with both idle the job goes to the fast machine, and with
 the fast one in the middle of a long run the slow one takes it. The Queue says why a job waits
 (`held for <agent>, done in about 20 s there against 90 s on <agent>`). A job is held for
-`maxHoldSeconds` (120) after it was queued at most; then whoever asks takes it. Standby agents
-and overload apply first; brokers (`execution.queue`) choose agents themselves.
+`maxHoldSeconds` (120) after it was queued at most; then whoever asks takes it. It comes before
+overload and standby, and never applies to a job with labels ([who takes a job](#who-takes-a-job));
+brokers (`execution.queue`) choose agents themselves.
 
 ### Cleaning up workspaces
 

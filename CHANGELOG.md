@@ -7,6 +7,20 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+### Breaking
+
+- `execution.overload.maxWaitSeconds` is ignored: a job no longer waits in the queue while every
+  agent is overloaded; the first idle agent takes it. A job with labels no longer waits for a
+  faster, less loaded or main (non-standby) agent that has them.
+
+### Changed
+
+- **Who takes a job, in one order** (docs/jobs.md, "Who takes a job"): a job with labels goes
+  straight to an agent that has them, the first that asks, past speed, overload and standby;
+  a job without labels goes to the agent that would finish it first among those with CPU free,
+  else to one with CPU free, else to the first idle agent, at once. Overloaded now means less
+  than 35% CPU free by default (`execution.overload.cpu` 65, was 70).
+
 ## 0.20.0 - 2026-12-01
 
 ### Added

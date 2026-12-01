@@ -1,5 +1,5 @@
 defmodule Testor.LoadTest do
-  @moduledoc "An overloaded agent's machine leaves its next job to an idle agent elsewhere (execution.overload)."
+  @moduledoc "Who takes a job: labels first, then free CPU (execution.overload), then the first idle agent."
   use ExUnit.Case, async: false
   alias Testor.{Config, Jobs, Load, Nodes, Views}
 
@@ -30,7 +30,7 @@ defmodule Testor.LoadTest do
         })
       )
 
-  defp now(offset \\ 0), do: DateTime.utc_now() |> DateTime.add(offset, :second) |> DateTime.to_iso8601()
+  defp now(offset), do: DateTime.utc_now() |> DateTime.add(offset, :second) |> DateTime.to_iso8601()
 
   # A node's machine at `cpu` percent and `used` percent of its memory, sampled `ago` seconds back.
   defp busy(node, cpu, used \\ 10, ago \\ 0) do
@@ -96,31 +96,36 @@ defmodule Testor.LoadTest do
       assert from == %{"agent" => "busy", "cpu" => 97.0, "memory" => 10.0}
     end
 
-    test "with every agent able to take it overloaded, the job waits in the queue, then is taken after all" do
+    test "with no idle agent that has CPU free, the first idle one takes it at once" do
       busy("busy", 97)
       %{"id" => id} = job()
-      assert Jobs.lease("busy", [], any()) == :none
-
-      assert [%{"id" => ^id, "waiting" => "every agent able to run it is overloaded (busy too)"}] =
-               Jobs.queue()["jobs"]
-
-      config(%{"cpu" => 85, "maxWaitSeconds" => 0})
       assert {:ok, %{"id" => ^id, "agent" => "busy"} = taken} = Jobs.lease("busy", [], any())
       refute Map.has_key?(taken, "offloadedFrom")
       assert [%{"status" => "leased"} = leased] = Jobs.queue()["jobs"]
       refute Map.has_key?(leased, "waiting")
     end
 
-    test "an idle agent that is overloaded too, lacks the labels or the project, is no way out" do
+    test "an idle agent that is overloaded too, or runs other projects, is no way out" do
       busy("busy", 97)
       busy("also-busy", 99)
-      assert Jobs.lease("also-busy", ["gpu"], any()) == :none
-      assert Jobs.lease("no-gpu", [], any()) == :none
-      assert Jobs.lease("other-projects", ["gpu"], any(), nil, projects: ["web"]) == :none
-      %{"id" => id} = job("app", ["gpu"])
-      assert Jobs.lease("busy", ["gpu"], any()) == :none
-      config(%{"cpu" => 85, "maxWaitSeconds" => 0})
-      assert {:ok, %{"id" => ^id, "agent" => "busy"}} = Jobs.lease("busy", ["gpu"], any())
+      assert Jobs.lease("also-busy", [], any()) == :none
+      assert Jobs.lease("other-projects", [], any(), nil, projects: ["web"]) == :none
+      %{"id" => id} = job()
+      assert {:ok, %{"id" => ^id, "agent" => "busy"}} = Jobs.lease("busy", [], any())
+    end
+
+    test "a job with labels goes straight to an agent that has them: overloaded, standby or not" do
+      busy("busy", 97)
+      assert Jobs.lease("idle-mac", ["mac"], any()) == :none
+      %{"id" => id} = job("app", ["mac"])
+      assert {:ok, %{"id" => ^id, "agent" => "busy"} = taken} = Jobs.lease("busy", ["mac"], any())
+      refute Map.has_key?(taken, "offloadedFrom")
+
+      # Another project: the first one's job is still running.
+      %{"id" => id} = job("web", ["mac"])
+
+      assert {:ok, %{"id" => ^id, "agent" => "spare"}} =
+               Jobs.lease("spare", ["mac"], any(), nil, standby: true)
     end
 
     test "an idle agent that names no projects may take any; a job passed on and taken back keeps no mark" do
@@ -128,11 +133,10 @@ defmodule Testor.LoadTest do
       assert Jobs.lease("anything", [], any()) == :none
       %{"id" => id} = job()
       assert Jobs.lease("busy", [], any()) == :none
-      assert [%{"waiting" => "passed on by busy, which is overloaded"}] = Jobs.queue()["jobs"]
-      # The idle agent went away; the busy one takes the job back once it waited long enough.
+      assert [%{"waiting" => "passed on by busy, which has less than 15% CPU free"}] = Jobs.queue()["jobs"]
+      # The idle agent went away: the busy one takes the job back at once.
       :ets.delete(:testor_jobs_warm, {:seen, "anything"})
       :ets.delete(:testor_jobs_warm, {:offload, id})
-      config(%{"cpu" => 85, "maxWaitSeconds" => 0})
       assert {:ok, %{"id" => ^id, "agent" => "busy"} = taken} = Jobs.lease("busy", [], any())
       refute Map.has_key?(taken, "offloadedFrom")
     end
