@@ -7,6 +7,8 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-01
+
 ### Added
 
 - **An agent asked to restart drains first**: testor leases it no new job and no job waits for
