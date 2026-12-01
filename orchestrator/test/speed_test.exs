@@ -221,7 +221,13 @@ defmodule Testor.SpeedTest do
   test "settings: the defaults for anything but an object or false; init/0 keeps what it has" do
     for value <- [nil, true, "fast"] do
       config(value)
-      assert Speed.settings() == %{"enabled" => true, "margin" => 0.25, "minRuns" => 3, "maxHoldSeconds" => 120}
+
+      assert Speed.settings() == %{
+               "enabled" => true,
+               "margin" => 0.25,
+               "minRuns" => 3,
+               "maxHoldSeconds" => 120
+             }
     end
 
     ran("mac", 1_000)

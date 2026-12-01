@@ -19,7 +19,7 @@ test("denying an approval: nothing is done, the request leaves the list", async 
 });
 
 test("approving one: testor does it as the agent (the run is deleted)", async ({ page }) => {
-  await open(page, "/");
+  await open(page, "/#/runs/history");
   const id = ids()["docs-build-cancelled"];
   await expect(page.locator(`tr[data-run="${id}"]`)).toBeVisible();
   await page.locator("#approvals .item", { hasText: "delete_run" }).getByRole("button", { name: "Approve" }).click();
@@ -49,8 +49,11 @@ test("deleting a run: a refused confirmation keeps it, an accepted one deletes i
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Delete run" }).click();
   await expect(page).toHaveURL(/#\/$/);
+  await page.locator(".tabs a", { hasText: "History" }).click();
+  await expect(page.locator("tbody tr.click").first()).toBeVisible();
   await expect(page.locator(`tr[data-run="${id}"]`)).toHaveCount(0);
   // ml's newer run stays its latest.
+  await page.locator(".tabs a", { hasText: "Latest" }).click();
   await expect(page.locator(`.board a.chip[href="#/run/${encodeURIComponent(ids()["ml-test-passed"])}"]`)).toBeVisible();
 });
 
@@ -85,7 +88,7 @@ test("cleaning up the screenshots and artifacts folders now", async ({ page }) =
 
 test("after testor restarts, the dashboard connects again by itself", async ({ page }) => {
   test.setTimeout(90_000);
-  await open(page, "/");
+  await open(page, "/#/runs/history");
   const { execFileSync } = await import("node:child_process");
   execFileSync("docker", ["restart", process.env.TESTOR_CONTAINER]);
   await expect(page.locator("#conn-text")).not.toContainText("live", { timeout: 30_000 });
