@@ -373,7 +373,9 @@ try {
     }
   }
   $config = if (Test-Path $configFile) { Get-Content -Raw $configFile | ConvertFrom-Json -AsHashtable } else { @{} }
-  $config.execution = @{ enabled = $true; leaseSeconds = 30; maxAttempts = 3 }
+  # No overload check: the agent runs on testor's own machine, which the build and the earlier
+  # checks keep busy, and an overloaded agent alone holds a job for minutes.
+  $config.execution = @{ enabled = $true; leaseSeconds = 30; maxAttempts = 3; overload = $null }
   $config | ConvertTo-Json -Depth 5 | Write-Config
   $env:TESTOR_PASSWORD = "smoke-test-password"
   & $bin eval "Testor.Auth.CLI.user ~s[smoke-agent], ~s[agent]" | Out-Null

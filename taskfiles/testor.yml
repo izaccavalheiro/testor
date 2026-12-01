@@ -58,6 +58,9 @@ vars:
     $ErrorActionPreference = "Stop"
     $PSNativeCommandUseErrorActionPreference = $true
     try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { }
+    # sshd on Windows keeps the PATH it started with: what was installed since (git) comes from
+    # the registry.
+    if ($IsWindows) { $env:Path += ";" + [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User") }
     $testorHome = Join-Path $HOME "{{._HOME_DIR}}"
     $src = Join-Path $testorHome "src"
     $installer = Join-Path (Join-Path $src "runner") "install.ps1"
