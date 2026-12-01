@@ -28,11 +28,14 @@ defmodule Testor.SpeedTest do
         JSON.encode!(%{"execution" => %{"enabled" => true, "warmSeconds" => 0, "speed" => speed}})
       )
 
-  defp iso(offset_ms),
-    do: DateTime.utc_now() |> DateTime.add(offset_ms, :millisecond) |> DateTime.to_iso8601()
+  defp iso(offset_ms, now),
+    do: now |> DateTime.add(offset_ms, :millisecond) |> DateTime.to_iso8601()
 
   # `n` jobs of `project`'s test that took `ms` on `agent`.
   defp ran(agent, ms, project \\ "app", n \\ 3, extra \\ %{}) do
+    # One instant for both times, so the duration is exactly `ms`.
+    now = DateTime.utc_now()
+
     for i <- 1..n do
       Speed.record(
         Map.merge(
@@ -42,8 +45,8 @@ defmodule Testor.SpeedTest do
             "agent" => agent,
             "project" => project,
             "kind" => "test",
-            "leasedAt" => iso(-ms - 60_000),
-            "endedAt" => iso(-60_000)
+            "leasedAt" => iso(-ms - 60_000, now),
+            "endedAt" => iso(-60_000, now)
           },
           extra
         )
@@ -77,6 +80,9 @@ defmodule Testor.SpeedTest do
     end
 
     test "loaded from the stored jobs at start, oldest first, the last ten kept" do
+      # One instant for every time, so each duration is exact.
+      now = DateTime.utc_now()
+
       jobs =
         for i <- 1..12,
             do: %{
@@ -84,8 +90,8 @@ defmodule Testor.SpeedTest do
               "agent" => "x",
               "project" => "app",
               "kind" => "test",
-              "leasedAt" => iso(-1_000 * i - 1_000 * i),
-              "endedAt" => iso(-1_000 * i)
+              "leasedAt" => iso(-1_000 * i - 1_000 * i, now),
+              "endedAt" => iso(-1_000 * i, now)
             }
 
       Speed.init(jobs)
