@@ -27,9 +27,9 @@ defmodule Testor.Config do
       "watchIdleMinutes" => 15,
       # A job whose agent was evicted is queued again this many times without spending an attempt.
       "maxPreemptions" => 5,
-      # An agent whose machine averaged this much CPU over `seconds` (30% left) passes its next
+      # An agent whose machine averaged this much CPU over `seconds` (35% free) passes its next
       # job on (Testor.Load); null turns it off.
-      "overload" => %{"cpu" => 70, "seconds" => 60, "maxWaitSeconds" => 900}
+      "overload" => %{"cpu" => 65, "seconds" => 60}
     },
     # Content-addressed snapshots (Testor.Snapshots) and the incremental state (Testor.States).
     "snapshots" => %{"maxFiles" => 100_000, "maxFileMB" => 256, "maxMB" => 4096, "keepDays" => 14},

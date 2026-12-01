@@ -213,6 +213,18 @@ defmodule Testor.SpeedTest do
       assert {:ok, %{"id" => ^id, "agent" => "slow"}} = Jobs.lease("slow", ["macos"], any())
     end
 
+    test "a job with labels goes straight to whoever has them, faster agent or not" do
+      ran("fast", 20_000)
+      ran("slow", 90_000)
+      Jobs.seen("fast", ["macos"], 1, 0)
+      assert Jobs.lease("fast", ["macos"], any()) == :none
+
+      {:ok, %{"id" => id}} =
+        Jobs.enqueue(%{"project" => "app", "kind" => "test", "labels" => ["macos"]}, "ada")
+
+      assert {:ok, %{"id" => ^id, "agent" => "slow"}} = Jobs.lease("slow", ["macos"], any())
+    end
+
     test "a job's end teaches its agent's estimate" do
       config(%{"minRuns" => 1})
       %{"id" => id} = job()
