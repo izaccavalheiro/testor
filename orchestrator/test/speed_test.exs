@@ -217,4 +217,15 @@ defmodule Testor.SpeedTest do
       assert [%{"agent" => "a", "project" => "app", "runs" => 1}] = Speed.estimates()
     end
   end
+
+  test "settings: the defaults for anything but an object or false; init/0 keeps what it has" do
+    for value <- [nil, true, "fast"] do
+      config(value)
+      assert Speed.settings() == %{"enabled" => true, "margin" => 0.25, "minRuns" => 3, "maxHoldSeconds" => 120}
+    end
+
+    ran("mac", 1_000)
+    assert Speed.init() == :ok
+    assert Speed.estimate("app", "test", "mac") == 1_000
+  end
 end
