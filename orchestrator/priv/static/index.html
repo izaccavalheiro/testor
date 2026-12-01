@@ -374,6 +374,7 @@ function connect() {
   on("stats", (stats) => { S.stats = stats; shotsDirty = artsDirty = true; });
   on("maintenance", (m) => { maint = m; maintSeq++; if (route.name === "maintenance" && !m.cleaning) loadMachines(); });
   on("agent_cleanup", () => { if (route.name === "maintenance") loadMachines(); });
+  on("agent_restart", () => { if (route.name === "maintenance") loadMachines(); });
   on("approval", () => loadApprovals());
   // The job queue (Testor.Jobs.queue): fetched on a job's change, and every 5 s for the agents' load.
   on("job", () => { if (queueShown()) loadQueue(); });
@@ -822,19 +823,35 @@ async function loadMachines() {
 function machinesSection() {
   if (!machines) return "";
   const t = machines.testor;
-  const row = (name, label, last, state) => `<tr>
+  const row = (name, label, last, state, restart) => `<tr>
     <td><b>${esc(label)}</b></td>
     <td>${state}</td>
     <td>${last ? `freed ${bytes(last.freed)} ${ago(last.at)}${last.errors?.length ? ` · <span title="${esc(last.errors.join("; "))}">⚠ ${last.errors.length} not removed</span>` : ""}` : `<span class="muted">–</span>`}</td>
+    <td>${restart ?? ""}</td>
     <td class="num"><button class="small" data-clean="${esc(name)}">Clean up</button></td></tr>`;
+  // An agent's last restart, and its buttons: Restart (as it is), Update (testor's scripts first).
+  const restartCell = (name, a) => {
+    const r = a.restart, m = a.machines ?? [];
+    const seen = m.length ? `<span class="muted" title="${esc(m.map((x) => `${x.name}: seen ${ago(x.seenAt)}, ${x.busy}/${x.slots} busy`).join("\n"))}">waiting for work</span>`
+      : `<span class="muted" title="Not asking testor for work: busy with a long job, stopped, or unable to reach testor. A restart reaches it only once it asks again.">not asking for work</span>`;
+    const upd = r?.result?.updated?.length ? ` · updated ${esc(r.result.updated.join(", "))}` : "";
+    const errs = r?.result?.errors?.length ? ` · <span title="${esc(r.result.errors.join("; "))}">⚠ ${r.result.errors.length} kept</span>` : "";
+    const state = !r ? seen
+      : r.state === "asked" ? `<span class="muted">${r.update ? "update and restart" : "restart"} asked ${ago(r.requestedAt)}, waits until the agent is idle</span>`
+      : r.state === "restarting" ? `${badge("running")} restarting since ${ago(r.takenAt)}${upd}${errs}`
+      : `restarted ${ago(r.backAt)}${upd}${errs} · ${seen}`;
+    return `<div class="row" style="gap:6px;flex-wrap:wrap">${state}
+      <span style="margin-left:auto;white-space:nowrap"><button class="small" data-restart="${esc(name)}" title="Stop and start the agent once it has no job running">Restart</button>
+      <button class="small" data-restart="${esc(name)}" data-update="1" title="Replace its scripts with this testor's, then restart">Update</button></span></div>`;
+  };
   const agentState = (a) => !a.requestedAt || (a.result && a.result.at >= a.requestedAt) ? `<span class="muted">idle</span>`
     : a.takenAt && a.takenAt >= a.requestedAt ? badge("running") : `<span class="muted">asked ${ago(a.requestedAt)}, waits until the agent is idle</span>`;
   const names = Object.keys(machines.agents).sort();
-  return `<h2>Machines <span class="plain muted">· delete the workspaces no job uses now; the next job rebuilds them</span></h2>
+  return `<h2>Machines <span class="plain muted">· delete the workspaces no job uses now (the next job rebuilds them), restart an agent</span></h2>
   <div class="panel"><table>
-    <thead><tr><th>Machine</th><th>State</th><th>Last cleanup</th><th class="num"><button class="small danger" data-clean="*">Clean up all</button></th></tr></thead>
-    <tbody>${row("testor", `${S.host} · testor (project snapshots)`, t && (t.auto || t.by) ? t : null, maint.cleaning ? badge("running") : `<span class="muted">idle</span>`)}
-    ${names.map((n) => row(n, n, machines.agents[n].result, agentState(machines.agents[n]))).join("")}</tbody></table></div>`;
+    <thead><tr><th>Machine</th><th>Cleanup</th><th>Last cleanup</th><th>Restart <button class="small" data-restart="*" title="Every agent, each once it has no job running">Restart all</button></th><th class="num"><button class="small danger" data-clean="*">Clean up all</button></th></tr></thead>
+    <tbody>${row("testor", `${S.host} · testor (project snapshots)`, t && (t.auto || t.by) ? t : null, maint.cleaning ? badge("running") : `<span class="muted">idle</span>`, "")}
+    ${names.map((n) => row(n, n, machines.agents[n].result, agentState(machines.agents[n]), restartCell(n, machines.agents[n]))).join("")}</tbody></table></div>`;
 }
 function renderMaint() {
   if (!maint) { paint($("#maint-view"), `<div class="panel empty">Loading…</div>`); return; }
@@ -877,6 +894,16 @@ function renderMaint() {
         if (r.testor === "busy") alert("testor's machine is busy with a scan or a cleaning; try again in a moment.");
       } catch (e) { alert(e.message); }
       loadMachines(); loadMaint();
+    }));
+    app.querySelectorAll("[data-restart]").forEach((el) => el.addEventListener("click", async () => {
+      const who = el.dataset.restart, update = el.dataset.update === "1";
+      const what = who === "*" ? "every agent" : who;
+      if (!confirm(`${update ? "Update the scripts of" : "Restart"} ${what}${update ? " and restart it" : ""}? It happens once it has no job running; a running job is not interrupted.`)) return;
+      const body = { ...(who === "*" ? { all: true } : { agent: who }), update };
+      try {
+        await api("/api/v1/agents/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      } catch (e) { alert(e.message); }
+      loadMachines();
     }));
     $("#m-scan").addEventListener("click", async () => {
       try { await maintRequest("/api/maintenance/scan", { method: "POST" }); } catch (e) { alert(e.message); }

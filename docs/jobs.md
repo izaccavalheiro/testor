@@ -228,7 +228,7 @@ and overload apply first; brokers (`execution.queue`) choose agents themselves.
 From the dashboard's **Maintenance** page, **Machines** asks one agent, testor's own machine
 (its project snapshots not used for 10 minutes), or all of them to clean up now; an agent does
 it at its next idle moment (it asks `GET /api/v1/agent/commands` every 30 s) and reports what it
-removed and freed (`POST /api/v1/agents/cleanup`, scope maintain).
+removed and freed (asked with `POST /api/v1/agents/cleanup`, scope maintain).
 
 Each job's snapshot (or clone) stays in `<home>/workspaces/<project>[@<worktree>]` with its
 dependencies, ready for the next job. An agent deletes the ones no job used for
@@ -239,6 +239,29 @@ default workspace goes, never one set with `workspace`. Turn it off with `"clean
 ```json
 { "cleanup": { "everyHours": 24, "idleDays": 3 } }
 ```
+
+### Restarting an agent
+
+**Machines** on the **Maintenance** page also restarts an agent, or all of them: **Restart**
+starts it again with the scripts it has, **Update** first replaces `agent.ps1`, `run.ps1` and
+`device.ps1` (and `sysinfo.ps1` on Windows) with the ones this testor serves, each checked
+against the SHA-256 testor lists (a script that does not match stays as it was). The same from
+the API, `POST /api/v1/agents/restart` with `{"agent": "<user>"}` or `{"all": true}` and
+`"update": true` (scope maintain), and from MCP, `restart_agent` (with `list_agents` to follow it).
+
+The agent takes the request the next time it asks for commands with no job running (every 30 s
+while idle; a running job is never interrupted), says which scripts it updated
+(`POST /api/v1/agent/restart`), stops its device reporter and exits with code 75. The start
+script `agent-install.ps1` writes (`agent-start.ps1`) runs it again 5 s later; launchd, systemd,
+a container's restart policy or Kubernetes do the same for an agent they run directly (75 is a
+failure to them, so `on-failure` policies restart it too). The State column follows it: asked
+(waiting for the agent to be idle), restarting, back (its new process asked for commands). An
+agent that stays at restarting did not come back: read its `logs/agent.log` on its machine.
+
+A restart only reaches an agent that asks testor for work. One that cannot reach testor, or whose
+token was refused, needs its machine: `launchctl kickstart -k gui/$(id -u)/dev.testor.agent`
+(macOS), `systemctl --user restart testor-agent` (Linux), `Restart-ScheduledTask "Testor Agent"`
+or stopping and starting the task (Windows).
 
 ## Agents in containers and Kubernetes
 
