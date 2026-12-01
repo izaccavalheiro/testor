@@ -7,6 +7,8 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-01
+
 ### Added
 
 - **Restart an agent from testor**: Maintenance > Machines has **Restart** and **Update** per
