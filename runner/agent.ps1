@@ -686,15 +686,16 @@ function Invoke-Commands {
   if ([DateTime]::UtcNow -lt $script:nextCommands) { return }
   $script:nextCommands = [DateTime]::UtcNow.AddSeconds(30)
   try { $asked = Invoke-RestMethod -Uri "$base/api/v1/agent/commands?boot=$boot" -Headers @{ Authorization = "Bearer $token" } -SkipCertificateCheck:$skipCert -TimeoutSec 15 } catch { return }
-  if ($asked.cleanup -eq $true) { Log "cleanup: asked from the dashboard"; Clear-Workspaces -Now }
+  if ($asked.cleanup -eq $true) { Log "cleanup: asked from testor (dashboard, API or MCP)"; Clear-Workspaces -Now }
   if ($asked.restart) { Restart-Agent ($asked.restart.update -eq $true) }
 }
 
-# A restart asked from the dashboard: with $Update, the scripts testor serves replace this
-# agent's (each checked against testor's SHA-256, written beside it, then moved over it); then it
-# exits with 75 and its start script (agent-start.ps1), or the service manager, starts it again.
+# A restart asked from testor (the dashboard, the API or MCP): with $Update, the scripts testor
+# serves replace this agent's (each checked against testor's SHA-256, written beside it, then
+# moved over it); then it exits with 75 and its start script (agent-start.ps1), or the service
+# manager, starts it again.
 function Restart-Agent([bool]$Update) {
-  Log "restart: asked from the dashboard$(if ($Update) { ', scripts updated first' })"
+  Log "restart: asked from testor (dashboard, API or MCP)$(if ($Update) { '; updating the scripts first' })"
   $updated = [Collections.Generic.List[string]]::new(); $errors = [Collections.Generic.List[string]]::new()
   if ($Update) {
     $headers = @{ Authorization = "Bearer $token" }

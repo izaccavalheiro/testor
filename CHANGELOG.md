@@ -7,6 +7,8 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-01
+
 ### Breaking
 
 - `execution.overload.maxWaitSeconds` is ignored: a job no longer waits in the queue while every
@@ -20,6 +22,11 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
   a job without labels goes to the agent that would finish it first among those with CPU free,
   else to one with CPU free, else to the first idle agent, at once. Overloaded now means less
   than 35% CPU free by default (`execution.overload.cpu` 65, was 70).
+
+### Fixed
+
+- An agent's log says a restart or a cleanup was asked from testor (dashboard, API or MCP), not
+  "from the dashboard" whichever way it came.
 
 ## 0.20.0 - 2026-12-01
 
