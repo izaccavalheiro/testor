@@ -11,6 +11,10 @@ defmodule Testor.AgentCommands do
       it is back when it asks for commands again from a new process (its `boot` id changed).
       Each step is published as `agent_restart` on "global".
 
+  While a restart waits for an agent, the agent drains: testor leases it no new job
+  (`draining/0`), so it is idle, and restarts, once the jobs it runs end. Only agents that can
+  restart drain: those that sent a `boot` id when they asked for commands.
+
   Either goes to one agent (a user name) or to all of them. An agent asks
   `GET /api/v1/agent/commands` while it waits for work (never during a job) and gets the requests
   made after the ones it last took. Kept in memory: a request no agent took before testor
@@ -35,6 +39,15 @@ defmodule Testor.AgentCommands do
   """
   def take(agent, boot \\ nil), do: GenServer.call(__MODULE__, {:take, agent, boot})
 
+  @doc """
+  The agents asked to restart that have not taken the request yet, among those that can restart
+  (they sent a `boot` id): testor leases them no new job meanwhile.
+  """
+  def draining, do: GenServer.call(__MODULE__, :draining)
+
+  @doc "Whether `agent` waits to restart (`draining/0`)."
+  def draining?(agent), do: agent in draining()
+
   @doc "Records `agent`'s answer to a cleanup."
   def done(agent, result), do: GenServer.call(__MODULE__, {:done, agent, result})
 
@@ -54,7 +67,7 @@ defmodule Testor.AgentCommands do
   @impl true
   def init(nil), do: {:ok, empty()}
 
-  defp empty, do: %{all: nil, agents: %{}, restart_all: nil, restarts: %{}}
+  defp empty, do: %{all: nil, agents: %{}, restart_all: nil, restarts: %{}, restartable: MapSet.new()}
 
   @impl true
   def handle_call({:request, :all}, _from, state), do: {:reply, :ok, %{state | all: now()}}
@@ -75,6 +88,7 @@ defmodule Testor.AgentCommands do
   end
 
   def handle_call({:take, agent, boot}, _from, state) do
+    state = if is_binary(boot), do: %{state | restartable: MapSet.put(state.restartable, agent)}, else: state
     {cleanup, state} = take_cleanup(state, agent)
     {restart, state} = take_restart(state, agent, boot)
     {:reply, Map.merge(cleanup, restart), state}
@@ -109,6 +123,11 @@ defmodule Testor.AgentCommands do
       end)
 
     {:reply, %{"all" => state.all, "restartAll" => state.restart_all, "agents" => reply}, state}
+  end
+
+  def handle_call(:draining, _from, state) do
+    names = for name <- state.restartable, match?(%{"state" => "asked"}, restart_view(state, name)), do: name
+    {:reply, Enum.sort(names), state}
   end
 
   def handle_call(:reset, _from, _state), do: {:reply, :ok, empty()}

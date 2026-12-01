@@ -269,8 +269,12 @@ against the SHA-256 testor lists (a script that does not match stays as it was).
 the API, `POST /api/v1/agents/restart` with `{"agent": "<user>"}` or `{"all": true}` and
 `"update": true` (scope maintain), and from MCP, `restart_agent` (with `list_agents` to follow it).
 
-The agent takes the request the next time it asks for commands with no job running (every 30 s
-while idle; a running job is never interrupted), says which scripts it updated
+Until it restarts, the agent drains: testor leases it no new job, and no job waits for it (the
+queue routes around it), so a busy agent becomes idle once the jobs it runs end. The Machines
+table and `list_agents` show how many it still runs (`restart.running`). Only agents that can
+restart drain (0.20.0 and later, which send a `boot` id when they ask for commands). It takes
+the request the next time it asks for commands with no job running (every 30 s while idle; a
+running job is never interrupted), says which scripts it updated
 (`POST /api/v1/agent/restart`), stops its device reporter and exits with code 75. The start
 script `agent-install.ps1` writes (`agent-start.ps1`) runs it again 5 s later; launchd, systemd,
 a container's restart policy or Kubernetes do the same for an agent they run directly (75 is a

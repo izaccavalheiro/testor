@@ -837,7 +837,7 @@ function machinesSection() {
     const upd = r?.result?.updated?.length ? ` · updated ${esc(r.result.updated.join(", "))}` : "";
     const errs = r?.result?.errors?.length ? ` · <span title="${esc(r.result.errors.join("; "))}">⚠ ${r.result.errors.length} kept</span>` : "";
     const state = !r ? seen
-      : r.state === "asked" ? `<span class="muted">${r.update ? "update and restart" : "restart"} asked ${ago(r.requestedAt)}, waits until the agent is idle</span>`
+      : r.state === "asked" ? `<span class="muted">${r.update ? "update and restart" : "restart"} asked ${ago(r.requestedAt)}, ${r.running ? `waits for ${r.running} running job${r.running === 1 ? "" : "s"} (takes no new one)` : "waits until the agent is idle"}</span>`
       : r.state === "restarting" ? `${badge("running")} restarting since ${ago(r.takenAt)}${upd}${errs}`
       : `restarted ${ago(r.backAt)}${upd}${errs} · ${seen}`;
     return `<div class="row" style="gap:6px;flex-wrap:wrap">${state}

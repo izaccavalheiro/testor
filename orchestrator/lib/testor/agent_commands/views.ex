@@ -7,10 +7,15 @@ defmodule Testor.AgentCommands.Views do
   """
   alias Testor.{AgentCommands, Jobs}
 
-  @doc ~S(`%{name => %{"requestedAt", "takenAt", "result", "restart", "machines"}}`.)
+  @doc """
+  `%{name => %{"requestedAt", "takenAt", "result", "restart", "machines"}}`; a restart still
+  asked says how many jobs the agent runs (`"running"`): it restarts once they end, taking no
+  new one meanwhile (`Testor.AgentCommands.draining/0`).
+  """
   def agents do
     state = AgentCommands.state()
-    waiting = Enum.group_by(Jobs.queue()["agents"], &(&1["name"] |> String.split("/") |> hd()))
+    queue = Jobs.queue()
+    waiting = Enum.group_by(queue["agents"], &user/1)
     blank = %{"requestedAt" => state["all"], "takenAt" => nil, "result" => nil, "restart" => nil}
 
     restart_all =
@@ -25,9 +30,18 @@ defmodule Testor.AgentCommands.Views do
         for m <- Map.get(waiting, name, []),
             do: Map.take(m, ["name", "labels", "seenAt", "busy", "slots", "overloaded"])
 
-      {name, Map.put(entry, "machines", machines)}
+      {name, entry |> Map.put("machines", machines) |> running(name, queue["jobs"])}
     end)
   end
+
+  defp running(%{"restart" => %{"state" => "asked"} = restart} = entry, name, jobs),
+    do: %{entry | "restart" => Map.put(restart, "running", running_jobs(name, jobs))}
+
+  defp running(entry, _name, _jobs), do: entry
+
+  defp running_jobs(name, jobs), do: Enum.count(jobs, &(&1["agent"] == name and &1["status"] != "queued"))
+
+  defp user(agent), do: agent["name"] |> String.split("/") |> hd()
 
   @doc """
   Asks for a restart from request `params` (`"agent"` or `"all": true`, `"update"`) on behalf of
@@ -57,17 +71,16 @@ defmodule Testor.AgentCommands.Views do
     })
 
     name = if target == :all, do: "all", else: target
+    queue = Jobs.queue()
 
     %{
       "agents" => name,
       "update" => update,
-      "waiting" => if(target == :all, do: nil, else: waiting?(target)),
+      "waiting" => if(target == :all, do: nil, else: Enum.any?(queue["agents"], &(user(&1) == target))),
+      "running" => if(target == :all, do: nil, else: running_jobs(target, queue["jobs"])),
       "note" =>
-        "the agent restarts the next time it asks for work with no job running (within about a " <>
-          "minute when idle); it shows as back once it asks again from its new process"
+        "the agent takes no new job, lets the ones it runs end, then restarts (within about a " <>
+          "minute once idle); it shows as back once it asks again from its new process"
     }
   end
-
-  defp waiting?(name),
-    do: Enum.any?(Jobs.queue()["agents"], &(&1["name"] |> String.split("/") |> hd() == name))
 end
