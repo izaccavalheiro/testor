@@ -1,19 +1,21 @@
 defmodule Testor.SpeedTest do
   @moduledoc "An agent leaves a job to another that would finish it sooner (execution.speed)."
   use ExUnit.Case, async: false
-  alias Testor.{Config, Jobs, Nodes, Speed}
+  alias Testor.{AgentCommands, Config, Jobs, Nodes, Speed}
 
   @config Path.join(Config.data_dir(), "config.json")
 
   setup do
     Jobs.reset()
     Nodes.reset()
+    AgentCommands.reset()
     config(%{})
 
     on_exit(fn ->
       File.rm(@config)
       Jobs.reset()
       Nodes.reset()
+      AgentCommands.reset()
     end)
 
     :ok
@@ -223,6 +225,17 @@ defmodule Testor.SpeedTest do
         Jobs.enqueue(%{"project" => "app", "kind" => "test", "labels" => ["macos"]}, "ada")
 
       assert {:ok, %{"id" => ^id, "agent" => "slow"}} = Jobs.lease("slow", ["macos"], any())
+    end
+
+    test "a faster agent waiting to restart is no reason to wait: it takes no new job" do
+      ran("fast", 20_000)
+      ran("slow", 90_000)
+      Jobs.seen("fast", [], 1, 0)
+      assert Jobs.lease("fast", [], any()) == :none
+      AgentCommands.take("fast", "boot1")
+      AgentCommands.request_restart("fast", false)
+      %{"id" => id} = job()
+      assert {:ok, %{"id" => ^id, "agent" => "slow"}} = Jobs.lease("slow", [], any())
     end
 
     test "a job's end teaches its agent's estimate" do

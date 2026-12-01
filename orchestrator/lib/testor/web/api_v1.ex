@@ -691,7 +691,17 @@ defmodule Testor.Web.ApiV1 do
       # A standby agent (overflow) takes what waited, or what an overloaded agent passed on.
       opts = [projects: projects, standby: params["standby"] == true]
 
-      case wait_for_job(agent, labels, deadline, conn.assigns.principal, instance, opts) do
+      # Asked to restart: no new job until it has (its running jobs end; it restarts idle).
+      lease =
+        if Testor.AgentCommands.draining?(agent) do
+          Jobs.draining(instance || agent)
+          Process.sleep(max(deadline - System.monotonic_time(:millisecond), 0))
+          :none
+        else
+          wait_for_job(agent, labels, deadline, conn.assigns.principal, instance, opts)
+        end
+
+      case lease do
         {:ok, job} -> json(conn, 200, job)
         :none -> send_resp(conn, 204, "")
       end

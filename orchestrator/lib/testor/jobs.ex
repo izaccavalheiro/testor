@@ -402,6 +402,12 @@ defmodule Testor.Jobs do
     do: :ets.insert(@warm, {{:agent, who}, System.os_time(:second), labels, slots, busy})
 
   @doc """
+  An agent waiting to restart (`Testor.AgentCommands.draining/0`) asked for a job: it is not
+  idle for the queue, so no job waits for it.
+  """
+  def draining(who), do: :ets.delete(@warm, {:seen, who})
+
+  @doc """
   The agents seen in the last minute (per label), their slots and free ones, the queued jobs
   (per label), and the wait estimated from the last leases (the median, in seconds).
   """
@@ -893,14 +899,17 @@ defmodule Testor.Jobs do
   end
 
   # When each other agent able to take the job (seen in the last minute, its projects, not
-  # overloaded) would be done with it: its estimate, after what it runs now. Only jobs without
-  # labels get here (hold_back?/8), so any agent's labels do.
+  # overloaded, not waiting to restart) would be done with it: its estimate, after what it runs
+  # now. Only jobs without labels get here (hold_back?/8), so any agent's labels do.
   defp finishes(job, who, jobs) do
     now = System.monotonic_time(:millisecond)
     now_s = System.os_time(:second)
 
+    draining = Testor.AgentCommands.draining()
+
     for {{:agent, other}, at, _labels, _slots, _busy} <- :ets.tab2list(@warm),
         other != who and now_s - at <= 60,
+        agent_user(other) not in draining,
         not match?([{_, true, _}], :ets.lookup(@warm, {:load, other})),
         takes_project?(other, job["project"]),
         user = agent_user(other),

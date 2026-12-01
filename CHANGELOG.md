@@ -7,6 +7,13 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+### Added
+
+- **An agent asked to restart drains first**: testor leases it no new job and no job waits for
+  it, so a busy agent restarts once the jobs it runs end instead of whenever it happens to be
+  idle. The Machines table, `list_agents` and `restart_agent` show how many jobs it still runs
+  (`restart.running`). Only agents that send a `boot` id (0.20.0 and later) drain.
+
 ## 0.21.0 - 2026-12-01
 
 ### Breaking

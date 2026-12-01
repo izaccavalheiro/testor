@@ -189,6 +189,45 @@ defmodule Testor.AgentCommandsTest do
     assert restart_of("win-agent")["state"] == "back"
   end
 
+  test "restart: the agent drains, its jobs end, it takes none until it restarts" do
+    config = Path.join(Config.data_dir(), "config.json")
+    File.write!(config, JSON.encode!(%{"execution" => %{"enabled" => true, "warmSeconds" => 0}}))
+    on_exit(fn -> File.rm(config) end)
+    lease = fn agent -> call(:post, "/api/v1/agent/lease", %{"instance" => "box", "wait" => 0}, agent) end
+    enqueue = fn project -> Jobs.enqueue(%{"project" => project, "kind" => "test"}, "root") end
+
+    # win-agent can restart (it sent a boot id); it runs a job.
+    assert commands("win-agent", "w1") == %{}
+    {:ok, %{"id" => first}} = enqueue.("app")
+    assert %{status: 200} = lease.("win-agent")
+    assert AgentCommands.draining() == []
+
+    assert %{status: 202} = asked = call(:post, "/api/v1/agents/restart", %{"agent" => "win-agent"}, "root")
+    assert %{"running" => 1, "note" => "the agent takes no new job" <> _} = body(asked)
+    assert %{"state" => "asked", "running" => 1} = restart_of("win-agent")
+    assert AgentCommands.draining() == ["win-agent"]
+
+    # Asked to restart: another job goes to someone else.
+    {:ok, %{"id" => second}} = enqueue.("web")
+    assert %{status: 204} = lease.("win-agent")
+    assert %{status: 200} = taken = lease.("mac-agent")
+    assert %{"id" => ^second} = body(taken)
+
+    # Its job ends; idle, it takes the restart and drains no more.
+    {:ok, _} = Jobs.finish(first, "win-agent", %{"exitCode" => 0})
+    assert %{"state" => "asked", "running" => 0} = restart_of("win-agent")
+    assert commands("win-agent", "w1") == %{"restart" => %{"update" => false}}
+    assert AgentCommands.draining() == []
+    refute Map.has_key?(restart_of("win-agent"), "running")
+
+    # All: mac-agent never sent a boot id (too old to restart), so it never drains.
+    assert %{status: 202} = all = call(:post, "/api/v1/agents/restart", %{"all" => true}, "root")
+    assert %{"running" => nil} = body(all)
+    assert AgentCommands.draining() == ["win-agent"]
+    assert AgentCommands.draining?("win-agent")
+    refute AgentCommands.draining?("mac-agent")
+  end
+
   test "restart: asking is for admins and names an agent" do
     assert %{status: 403} = call(:post, "/api/v1/agents/restart", %{"all" => true}, "ada")
     assert %{status: 403} = call(:post, "/api/v1/agents/restart", %{"all" => true}, "mac-agent")

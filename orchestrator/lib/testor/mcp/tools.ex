@@ -319,7 +319,8 @@ defmodule Testor.MCP.Tools do
       "description" =>
         "Each agent (a user name): its machines waiting for work now (name, labels, seenAt, busy " <>
           "slots, overloaded), its last workspace cleanup and its last restart (`restart.state`: " <>
-          "asked, restarting, back; `restart.result.updated`: the scripts it replaced). An agent " <>
+          "asked, restarting, back; while asked, `restart.running`: the jobs it waits for; " <>
+          "`restart.result.updated`: the scripts it replaced). An agent " <>
           "with no machine listed is not asking testor for work: busy with a long job, stopped, " <>
           "or unable to reach testor.",
       "inputSchema" => %{"type" => "object", "properties" => %{}},
@@ -329,8 +330,8 @@ defmodule Testor.MCP.Tools do
       "name" => "restart_agent",
       "title" => "Restart an agent",
       "description" =>
-        "Asks an agent (or all of them) to restart: the next time it asks for work with no job " <>
-          "running, it stops and its start script starts it again. With `update`, it first " <>
+        "Asks an agent (or all of them) to restart: it takes no new job, lets the ones it runs " <>
+          "end, then stops and its start script starts it again. With `update`, it first " <>
           "replaces its scripts (agent.ps1, run.ps1, device.ps1) with the ones testor serves, " <>
           "checked by SHA-256. Running jobs are never interrupted. Follow it with list_agents: " <>
           "`restart.state` becomes `back` once the agent asks again from its new process. It cannot " <>
