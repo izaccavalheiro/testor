@@ -7,6 +7,8 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-01
+
 ### Breaking
 
 - `execution.overload.maxWaitSeconds` is ignored: a job no longer waits in the queue while every
