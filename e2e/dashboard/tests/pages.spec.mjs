@@ -35,7 +35,9 @@ test.describe("navigation", () => {
   });
 
   test("a run's page keeps Runs marked; back returns to the history where it was left", async ({ page }) => {
-    await open(page, "/");
+    // Short enough that the history scrolls.
+    await page.setViewportSize({ width: page.viewportSize().width, height: 420 });
+    await open(page, "/#/runs/history");
     const row = page.locator(`tr[data-run="${ids()["ml-test-aborted"]}"]`);
     await row.scrollIntoViewIfNeeded();
     const y = await page.evaluate(() => window.scrollY);
@@ -53,7 +55,7 @@ test.describe("navigation", () => {
     await open(page, run("20000101-000000-000000"));
     await expect(page.getByText("No such run.")).toBeVisible();
     await page.getByRole("link", { name: "All runs" }).click();
-    await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Running now" })).toBeVisible();
   });
 
   test("the header shows the machine, its load, its free disk and the connection", async ({ page }) => {
@@ -74,10 +76,14 @@ test.describe("runs", () => {
     await expect(tile("Last 24 h")).toContainText("passed");
     await expect(tile("Last 24 h")).toContainText("1 failed");
     await expect(tile("Last run")).toContainText("shop");
+    for (const label of ["CPU", "Memory", "Disk", "Network"]) await expect(page.locator(".dev-strip .tile", { hasText: label }).first()).toBeVisible();
+    // Storage has a tab of its own.
+    await page.locator(".tabs a", { hasText: "Storage" }).click();
+    await expect(page).toHaveURL(/#\/runs\/storage$/);
     await expect(tile("Screenshots").locator(".value")).toHaveText("7");
     await expect(tile("Artifacts").locator(".value")).toHaveText("2 runs");
     await expect(tile("Disk free").locator(".value")).toHaveText(/GB|MB|TB/);
-    for (const label of ["CPU", "Memory", "Disk", "Network"]) await expect(page.locator(".dev-strip .tile", { hasText: label }).first()).toBeVisible();
+    await page.locator(".tabs a", { hasText: "Overview" }).click();
     await page.locator(".dev-strip .tile").first().click();
     await expect(page).toHaveURL(/#\/device$/);
   });
@@ -97,7 +103,7 @@ test.describe("runs", () => {
   });
 
   test("latest by task: one chip per project and task, coloured by its status", async ({ page }) => {
-    await open(page, "/");
+    await open(page, "/#/runs/latest");
     const board = page.locator(".board");
     for (const project of ["api", "docs", "ml", "shop"]) await expect(board.locator("b", { hasText: new RegExp(`^${project}$`) })).toBeVisible();
     await expect(board.locator(".chip")).toHaveCount(7);
@@ -106,7 +112,7 @@ test.describe("runs", () => {
   });
 
   test("history: every finished run, filtered by project, type, status and text", async ({ page }) => {
-    await open(page, "/");
+    await open(page, "/#/runs/history");
     const rows = page.locator("tbody tr.click");
     await expect(rows).toHaveCount(14);
     await page.locator("#f-project").selectOption("shop");
@@ -127,7 +133,7 @@ test.describe("runs", () => {
   });
 
   test("nodes: each run shows the machine it ran on, and the history filters by it", async ({ page }) => {
-    await open(page, "/");
+    await open(page, "/#/runs/history");
     const rows = page.locator("tbody tr.click");
     await expect(rows).toHaveCount(14);
     await expect(rows.filter({ hasText: "pytest -q" }).first().locator("a.tag.node")).toHaveText(/gpu-box/);
@@ -146,7 +152,7 @@ test.describe("runs", () => {
   });
 
   test("history rows: specs, coverage, mutation score, screenshots and batches", async ({ page }) => {
-    await open(page, "/");
+    await open(page, "/#/runs/history");
     const row = (id) => page.locator(`tr[data-run="${id}"]`);
     await expect(row(ids().e2e)).toContainText("5 passed");
     await expect(row(ids().e2e).locator(".tag", { hasText: "📷 5" })).toBeVisible();
@@ -314,7 +320,8 @@ test.describe("maintenance", () => {
     if ((await scan.textContent()) === "Scan") await expect(page.getByText("Not scanned yet.")).toBeVisible();
     await scan.click();
     await expect(page.locator("h2", { hasText: "Targets" })).toContainText("scanned", { timeout: 100_000 });
-    const table = page.locator("#maint-view table");
+    // The targets' table, not the Machines one above it.
+    const table = page.locator("h2", { hasText: "Targets" }).locator("+ .panel table");
     if (await table.count()) {
       await expect(page.getByRole("button", { name: "Clean chosen" })).toBeVisible();
       await expect(page.locator("#maint-view")).toContainText("chosen");

@@ -314,6 +314,39 @@ defmodule Testor.MCP.Tools do
       "scope" => "read"
     },
     %{
+      "name" => "list_agents",
+      "title" => "Agents",
+      "description" =>
+        "Each agent (a user name): its machines waiting for work now (name, labels, seenAt, busy " <>
+          "slots, overloaded), its last workspace cleanup and its last restart (`restart.state`: " <>
+          "asked, restarting, back; `restart.result.updated`: the scripts it replaced). An agent " <>
+          "with no machine listed is not asking testor for work: busy with a long job, stopped, " <>
+          "or unable to reach testor.",
+      "inputSchema" => %{"type" => "object", "properties" => %{}},
+      "scope" => "read"
+    },
+    %{
+      "name" => "restart_agent",
+      "title" => "Restart an agent",
+      "description" =>
+        "Asks an agent (or all of them) to restart: the next time it asks for work with no job " <>
+          "running, it stops and its start script starts it again. With `update`, it first " <>
+          "replaces its scripts (agent.ps1, run.ps1, device.ps1) with the ones testor serves, " <>
+          "checked by SHA-256. Running jobs are never interrupted. Follow it with list_agents: " <>
+          "`restart.state` becomes `back` once the agent asks again from its new process. It cannot " <>
+          "reach an agent that does not ask testor for work at all.",
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "agent" => %{"type" => "string", "description" => "the agent's user name, as list_agents shows it"},
+          "all" => %{"type" => "boolean", "description" => "every agent instead of one"},
+          "update" => %{"type" => "boolean", "description" => "replace its scripts with testor's first"}
+        }
+      },
+      "annotations" => %{"destructiveHint" => false, "idempotentHint" => true},
+      "scope" => "maintain"
+    },
+    %{
       "name" => "cancel_run",
       "title" => "Cancel a run",
       "description" => "Kills a running run's whole process tree and records it as cancelled.",
@@ -631,6 +664,12 @@ defmodule Testor.MCP.Tools do
   end
 
   defp run(_args, "get_capacity", _base, _principal), do: {:ok, Testor.Jobs.capacity()}
+
+  defp run(_args, "list_agents", _base, _principal),
+    do: {:ok, %{"agents" => Testor.AgentCommands.Views.agents()}}
+
+  defp run(args, "restart_agent", _base, principal),
+    do: Testor.AgentCommands.Views.restart(args, Testor.Auth.who(principal))
 
   defp run(args, "get_impacted_tests", _base, _principal) do
     with true <- is_binary(args["project"]) || {:error, "project is required"},

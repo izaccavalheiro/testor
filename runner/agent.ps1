@@ -678,13 +678,54 @@ function Update-Token {
   } catch { Log "token: not renewed: $($_.Exception.Message)" }
 }
 
-# What the dashboard asked (testor's /agent/commands), checked every 30 s while no job runs.
+# What the dashboard asked (testor's /agent/commands), checked every 30 s while no job runs. `boot`
+# names this process: the first ask from a new one tells testor a restart is done.
 $nextCommands = [DateTime]::UtcNow
+$boot = [guid]::NewGuid().ToString("N")
 function Invoke-Commands {
   if ([DateTime]::UtcNow -lt $script:nextCommands) { return }
   $script:nextCommands = [DateTime]::UtcNow.AddSeconds(30)
-  try { $asked = Invoke-RestMethod -Uri "$base/api/v1/agent/commands" -Headers @{ Authorization = "Bearer $token" } -SkipCertificateCheck:$skipCert -TimeoutSec 15 } catch { return }
+  try { $asked = Invoke-RestMethod -Uri "$base/api/v1/agent/commands?boot=$boot" -Headers @{ Authorization = "Bearer $token" } -SkipCertificateCheck:$skipCert -TimeoutSec 15 } catch { return }
   if ($asked.cleanup -eq $true) { Log "cleanup: asked from the dashboard"; Clear-Workspaces -Now }
+  if ($asked.restart) { Restart-Agent ($asked.restart.update -eq $true) }
+}
+
+# A restart asked from the dashboard: with $Update, the scripts testor serves replace this
+# agent's (each checked against testor's SHA-256, written beside it, then moved over it); then it
+# exits with 75 and its start script (agent-start.ps1), or the service manager, starts it again.
+function Restart-Agent([bool]$Update) {
+  Log "restart: asked from the dashboard$(if ($Update) { ', scripts updated first' })"
+  $updated = [Collections.Generic.List[string]]::new(); $errors = [Collections.Generic.List[string]]::new()
+  if ($Update) {
+    $headers = @{ Authorization = "Bearer $token" }
+    try {
+      $manifest = Invoke-RestMethod -Uri "$base/api/v1/agent/scripts" -Headers $headers -SkipCertificateCheck:$skipCert -TimeoutSec 30
+      foreach ($script in @("agent.ps1", "run.ps1", "device.ps1") + @(if ($IsWindows) { "sysinfo.ps1" })) {
+        $entry = $manifest.$script
+        if (-not $entry) { continue }
+        $target = Join-Path $PSScriptRoot $script
+        if ((Test-Path -LiteralPath $target) -and (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLower() -eq $entry.sha256) { continue }
+        $part = "$target.part"
+        try {
+          Invoke-WebRequest -Uri "$base/api/v1/agent/scripts/$script" -Headers $headers -OutFile $part -SkipCertificateCheck:$skipCert -TimeoutSec 60
+          if ((Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLower() -ne $entry.sha256) { throw "does not match the SHA-256 testor lists" }
+          Move-Item -Force -LiteralPath $part -Destination $target
+          $updated.Add($script)
+          Log "restart: updated $script"
+        } catch {
+          Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+          $errors.Add("${script}: $($_.Exception.Message)")
+          Log "restart: kept $script ($($_.Exception.Message))"
+        }
+      }
+    } catch { $errors.Add("scripts: $($_.Exception.Message)"); Log "restart: no script list from testor: $($_.Exception.Message)" }
+  }
+  try { $null = Call "/agent/restart" @{ updated = $updated.ToArray(); errors = $errors.ToArray() } } catch { Log "restart: testor did not take the answer: $($_.Exception.Message)" }
+  # The device reporter watches this process, which a start script running agent.ps1 in place
+  # keeps: the next agent.ps1 starts its own.
+  if ($script:reporter -and -not $script:reporter.HasExited) { try { $script:reporter.Kill() } catch { } }
+  Log "restart: stopping; the start script starts this agent again"
+  exit 75
 }
 
 # The command's state paths from testor, for the branch (else the default branch's).

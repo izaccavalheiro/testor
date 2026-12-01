@@ -258,23 +258,50 @@ defmodule Testor.Web.ApiV1 do
     end
   end
 
+  # The Machines panel: each agent's cleanup and restart (Testor.AgentCommands.state/0), the
+  # agents seen lately included, and testor's own last cleanup.
   get "/agents/cleanup" do
-    agents = for a <- Jobs.queue()["agents"], do: a["name"] |> String.split("/") |> hd()
-    state = Testor.AgentCommands.state()
-
-    known =
-      Map.new(Enum.uniq(agents), &{&1, %{"requestedAt" => state["all"], "takenAt" => nil, "result" => nil}})
-
     json(conn, 200, %{
-      "agents" => Map.merge(known, state["agents"]),
+      "agents" => Testor.AgentCommands.Views.agents(),
       "testor" => Testor.Maintenance.state()["lastClean"]
     })
   end
 
-  # What the dashboard asked this agent to do (polled while it waits for work).
+  # Restarts an agent ("agent") or all of them ("all": true) once it has no job running; with
+  # "update": true it replaces its scripts with testor's first.
+  post "/agents/restart" do
+    with {:ok, params, conn} <- body_params(conn) do
+      by = Testor.Auth.who(conn.assigns.principal)
+
+      case Testor.AgentCommands.Views.restart(params, by) do
+        {:ok, answer} -> json(conn, 202, answer)
+        {:error, message} -> error(conn, 400, "bad_request", message)
+      end
+    else
+      {:error, conn} -> conn
+    end
+  end
+
+  # What the dashboard asked this agent to do (polled while it waits for work). `boot` names the
+  # agent's process, so testor sees it come back after a restart.
   get "/agent/commands" do
     case signed_in(conn) do
-      {:ok, agent} -> json(conn, 200, Testor.AgentCommands.take(agent))
+      {:ok, agent} ->
+        boot = fetch_query_params(conn).query_params["boot"]
+        boot = if is_binary(boot) and byte_size(boot) <= 64, do: boot
+        json(conn, 200, Testor.AgentCommands.take(agent, boot))
+
+      {:error, conn} ->
+        conn
+    end
+  end
+
+  post "/agent/restart" do
+    with {:ok, agent} <- signed_in(conn),
+         {:ok, params, conn} <- body_params(conn) do
+      Testor.AgentCommands.restarting(agent, Map.take(params, ["updated", "errors"]))
+      json(conn, 200, %{"ok" => true})
+    else
       {:error, conn} -> conn
     end
   end

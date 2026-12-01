@@ -20,7 +20,8 @@ defmodule Testor.Web.Auth do
   Scopes required:
 
     * `maintain`: `POST /api/maintenance/clean`, `POST /api/v1/maintenance/clean`,
-      `GET /api/v1/audit`
+      `GET /api/v1/audit`, `POST /api/v1/agents/codes`, `POST /api/v1/agents/cleanup`,
+      `POST /api/v1/agents/restart`
     * `execute`: `POST /api/v1/jobs`, `POST /api/v1/jobs/:id/cancel`
     * `agent`: everything under `/api/v1/agent/`
     * `read`: `POST /api/v1/auth/token` (which also requires Basic credentials) and `POST /mcp`
@@ -185,6 +186,7 @@ defmodule Testor.Web.Auth do
       {"GET", ["api", "v1", "audit"]} -> "maintain"
       {"POST", ["api", "v1", "agents", "codes"]} -> "maintain"
       {"POST", ["api", "v1", "agents", "cleanup"]} -> "maintain"
+      {"POST", ["api", "v1", "agents", "restart"]} -> "maintain"
       {"POST", ["api", "v1", "jobs"]} -> "execute"
       {"POST", ["api", "v1", "jobs", _, "cancel"]} -> "execute"
       {"POST", ["api", "v1", "projects", _, "snapshots"]} -> "execute"

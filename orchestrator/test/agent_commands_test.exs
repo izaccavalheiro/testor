@@ -1,5 +1,5 @@
 defmodule Testor.AgentCommandsTest do
-  @moduledoc "Space cleanup from the dashboard: one agent, all of them, testor's own machine."
+  @moduledoc "Space cleanup and restarts from the dashboard: one agent, all of them, testor's own machine."
   use ExUnit.Case, async: false
   import Plug.Test
   import Plug.Conn
@@ -44,7 +44,12 @@ defmodule Testor.AgentCommandsTest do
   end
 
   defp body(conn), do: JSON.decode!(conn.resp_body)
-  defp commands(agent), do: call(:get, "/api/v1/agent/commands", nil, agent) |> body()
+
+  defp commands(agent, boot \\ nil),
+    do: call(:get, "/api/v1/agent/commands#{if boot, do: "?boot=#{boot}"}", nil, agent) |> body()
+
+  defp restart_of(agent),
+    do: (call(:get, "/api/v1/agents/cleanup", nil, "ada") |> body())["agents"][agent]["restart"]
 
   test "one agent, then all: each takes a request once and answers it" do
     Jobs.seen("win-agent/win-box", ["windows"], 1, 0)
@@ -128,5 +133,98 @@ defmodule Testor.AgentCommandsTest do
     assert %{"scan" => nil} = Maintenance.state()
     assert %{"testor" => %{"by" => "root"}} = call(:get, "/api/v1/agents/cleanup", nil, "ada") |> body()
     File.rm_rf!(fresh)
+  end
+
+  test "restart: asked, taken once while idle, answered, back from a new process" do
+    Jobs.seen("win-agent/win-box", ["windows"], 1, 0)
+    Testor.Events.subscribe("global")
+    assert restart_of("win-agent") == nil
+
+    assert %{"machines" => [%{"name" => "win-agent/win-box"}]} =
+             (call(:get, "/api/v1/agents/cleanup", nil, "ada") |> body())["agents"]["win-agent"]
+
+    assert %{status: 202} =
+             asked =
+             call(:post, "/api/v1/agents/restart", %{"agent" => "win-agent", "update" => true}, "root")
+
+    assert %{"agents" => "win-agent", "update" => true, "waiting" => true} = body(asked)
+    assert_receive {:event, "agent_restart", %{"agent" => "win-agent", "state" => "asked"}}
+    assert %{"state" => "asked", "update" => true} = restart_of("win-agent")
+
+    # The process that takes it goes; asking again from it changes nothing.
+    assert commands("win-agent", "boot1") == %{"restart" => %{"update" => true}}
+    assert commands("win-agent", "boot1") == %{}
+    assert %{"state" => "restarting", "takenAt" => _} = restart_of("win-agent")
+
+    assert %{status: 200} =
+             call(
+               :post,
+               "/api/v1/agent/restart",
+               %{"updated" => ["agent.ps1"], "errors" => [], "x" => 1},
+               "win-agent"
+             )
+
+    assert_receive {:event, "agent_restart",
+                    %{"agent" => "win-agent", "state" => "restarting", "result" => _}}
+
+    assert %{"result" => %{"updated" => ["agent.ps1"]} = result} = restart_of("win-agent")
+    refute Map.has_key?(result, "x")
+
+    # An agent too old to send its boot never shows as back.
+    assert commands("win-agent") == %{}
+    assert restart_of("win-agent")["state"] == "restarting"
+
+    assert commands("win-agent", "boot2") == %{}
+    assert_receive {:event, "agent_restart", %{"agent" => "win-agent", "state" => "back"}}
+    assert %{"state" => "back", "backAt" => _} = restart_of("win-agent")
+    refute Map.has_key?(restart_of("win-agent"), "boot")
+
+    # All: each agent takes it once, cleanup and restart together; without update.
+    assert %{status: 202} = call(:post, "/api/v1/agents/cleanup", %{"agent" => "mac-agent"}, "root")
+    assert %{status: 202} = call(:post, "/api/v1/agents/restart", %{"all" => true}, "root")
+    assert %{"state" => "asked", "update" => false} = restart_of("win-agent")
+    assert commands("mac-agent", "m1") == %{"cleanup" => true, "restart" => %{"update" => false}}
+    assert commands("win-agent", "boot2") == %{"restart" => %{"update" => false}}
+    assert commands("win-agent", "boot3") == %{}
+    assert restart_of("win-agent")["state"] == "back"
+  end
+
+  test "restart: asking is for admins and names an agent" do
+    assert %{status: 403} = call(:post, "/api/v1/agents/restart", %{"all" => true}, "ada")
+    assert %{status: 403} = call(:post, "/api/v1/agents/restart", %{"all" => true}, "mac-agent")
+    assert %{status: 400} = call(:post, "/api/v1/agents/restart", %{}, "root")
+    assert %{status: 400} = call(:post, "/api/v1/agents/restart", %{"agent" => "a b"}, "root")
+
+    assert %{status: 400} =
+             call(:post, "/api/v1/agents/restart", %{"agent" => "x", "update" => "yes"}, "root")
+
+    assert %{status: 400} = call(:post, "/api/v1/agents/restart", "{not json", "root")
+    assert %{status: 400} = call(:post, "/api/v1/agent/restart", "{not json", "mac-agent")
+    assert %{status: 403} = call(:post, "/api/v1/agent/restart", %{}, "ada")
+    # A boot id too long is ignored, not stored.
+    assert %{status: 202} = call(:post, "/api/v1/agents/restart", %{"agent" => "mac-agent"}, "root")
+    assert commands("mac-agent", String.duplicate("b", 65)) == %{"restart" => %{"update" => false}}
+    assert commands("mac-agent", "b1") == %{}
+    assert restart_of("mac-agent")["state"] == "back"
+  end
+
+  test "restart over MCP: restart_agent needs maintain; list_agents shows it" do
+    admin = %{sub: "root", scopes: ["read", "operate", "execute", "maintain"], via: :basic}
+    viewer = %{sub: "ada", scopes: ["read"], via: :basic}
+    tool = fn name, args, who -> elem(Testor.MCP.Tools.call(name, args, who, "http://testor"), 1) end
+    names = fn who -> Enum.map(Testor.MCP.Tools.list(who), & &1["name"]) end
+
+    assert "list_agents" in names.(viewer)
+    refute "restart_agent" in names.(viewer)
+    assert "restart_agent" in names.(admin)
+
+    assert %{"isError" => true} = tool.("restart_agent", %{"agent" => "mac-agent"}, viewer)
+    assert %{"isError" => true} = tool.("restart_agent", %{}, admin)
+
+    assert %{"isError" => false, "structuredContent" => %{"agents" => "mac-agent", "update" => true}} =
+             tool.("restart_agent", %{"agent" => "mac-agent", "update" => true}, admin)
+
+    assert %{"structuredContent" => %{"agents" => %{"mac-agent" => %{"restart" => %{"state" => "asked"}}}}} =
+             tool.("list_agents", %{}, viewer)
   end
 end

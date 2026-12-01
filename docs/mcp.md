@@ -41,6 +41,8 @@ The tools listed are the ones the caller's scopes allow.
 | `get_approval` | read | the state of an approval a tool asked for, and its result once done |
 | `get_run_digest` | read | a run's counts, each failing test with its message, the project's first stack frames ([handoff](handoff.md#failure-digest)); fenced |
 | `get_impacted_tests` | read | spec files ranked for changed files, with the reasons ([impact](impact.md)) |
+| `list_agents` | read | each agent's machines waiting for work now, its last cleanup and its last restart (`restart.state`: asked, restarting, back) |
+| `restart_agent` | maintain | restarts an agent (or all) once it has no job running; `update` replaces its scripts with testor's first ([restart](jobs.md#restarting-an-agent)) |
 | `get_capacity` | read | agents seen per label, free slots, queued jobs per label, the wait estimated from recent leases |
 | `queue_job` | execute | a job of a project's task (a ref or a snapshot, labels, `select`, `shards`, `order`); never a command; spends the [budget](#budget) |
 | `offload_change` | execute | the same for a working tree's snapshot (`testor run --snapshot-only`); spends the budget |

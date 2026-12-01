@@ -7,6 +7,16 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+### Added
+
+- **Restart an agent from testor**: Maintenance > Machines has **Restart** and **Update** per
+  agent and **Restart all**; `POST /api/v1/agents/restart` (`agent` or `all`, `update`; scope
+  maintain); MCP `restart_agent` and `list_agents`. The agent takes it the next time it asks for
+  work with no job running, with `update` replaces its scripts with testor's (SHA-256 checked),
+  stops its device reporter and exits with 75, and its start script or service starts it again.
+  The Machines table shows each agent as asked, restarting or back, the scripts it updated, and
+  whether it is asking for work at all.
+
 ## 0.19.0 - 2026-11-29
 
 ### Added

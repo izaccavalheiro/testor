@@ -268,7 +268,9 @@ defmodule Testor.Web.OpenAPI do
       },
       "/agents/cleanup" => %{
         "get" =>
-          op("agents", "Each agent's last cleanup request and answer, and testor's own", %{"type" => "object"}),
+          op("agents", "Each agent's last cleanup and restart, and testor's own cleanup", %{
+            "type" => "object"
+          }),
         "post" =>
           op("agents", "Clean up space on an agent, testor's machine or all (scope maintain)", %{
             "type" => "object"
@@ -280,6 +282,19 @@ defmodule Testor.Web.OpenAPI do
       },
       "/agent/cleanup" => %{
         "post" => op("agents", "An agent's answer to a cleanup (scope agent)", %{"type" => "object"})
+      },
+      "/agents/restart" => %{
+        "post" =>
+          op(
+            "agents",
+            "Restart an agent, or all (\"all\": true), once it has no job running; \"update\": true " <>
+              "replaces its scripts with testor's first (scope maintain)",
+            %{"type" => "object"}
+          )
+      },
+      "/agent/restart" => %{
+        "post" =>
+          op("agents", "What an agent says just before it restarts (scope agent)", %{"type" => "object"})
       },
       "/agent/token" => %{
         "post" => op("agents", "The agent's next token (scope agent)", %{"type" => "object"})
