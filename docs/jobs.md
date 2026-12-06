@@ -22,8 +22,9 @@ agent on the runner ◀───────────────────
   runner decides what can run on it; the API, or anyone holding the `execute` scope, only
   chooses among those commands.
 - **Leases.** An agent holds a job for `execution.leaseSeconds` (30) and renews it with each
-  heartbeat. A job whose agent stops answering goes back to the queue, up to
-  `execution.maxAttempts` (3) tries, then is `expired`.
+  heartbeat, while the run goes on and while it sends the run's files afterwards. A job whose
+  agent stops answering goes back to the queue, up to `execution.maxAttempts` (3) tries, then is
+  `expired`. An agent that takes the job back sends only the run of its new attempt.
 - **One job per project at a time**, so two runs never share a project's snapshot folder.
 - **Labels.** A job may ask for labels (`windows`, `gpu`); an agent takes it only when it has
   all of them.
