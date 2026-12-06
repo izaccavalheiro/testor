@@ -7,6 +7,17 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+### Fixed
+
+- **An agent keeps its lease while it sends a run's files.** The lease was renewed only while the
+  run went on: sending many files afterwards (a coverage report) could outlast it, so testor queued
+  the job again and refused the rest of the files with 409.
+- **A job queued again and taken back by the same agent finishes.** The agent sent the run of the
+  job's earlier attempt, which testor had ended, so every update was refused with 409 and the job
+  stayed `running` until it was cancelled. It now sends only the run its new attempt started.
+- **The agent's log says why testor refused a request**: the error's code and message follow the
+  HTTP status (`409 (Conflict) (final: the run has ended: it cannot change)`).
+
 ## 0.22.0 - 2026-12-01
 
 ### Added

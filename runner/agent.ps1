@@ -245,7 +245,11 @@ function Sync-Run($job, $state) {
   if (-not $state.runId) {
     foreach ($file in @(Get-ChildItem -LiteralPath $runs -Filter "*.json" -ErrorAction SilentlyContinue)) {
       $record = try { Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json } catch { $null }
-      if ($record.job -eq $job.id) { $state.runId = $record.id; break }
+      # A job queued again after its lease was lost can come back to this agent while the run of
+      # its earlier attempt is still here (its results were refused): only a run this attempt
+      # started is its own.
+      $started = try { ([DateTime]$record.startedAt).ToUniversalTime() } catch { $null }
+      if ($record.job -eq $job.id -and $started -and $started -ge $state.since) { $state.runId = $record.id; break }
     }
     if (-not $state.runId) { return }
   }
@@ -276,12 +280,18 @@ function Complete-Run($job, $state, [bool]$cancelled) {
     $record.status = if ($cancelled) { "cancelled" } else { "aborted" }
     $record.endedAt = (Get-Date).ToUniversalTime().ToString("o")
   }
+  # Sending many files (a coverage report) can outlast the lease: it is renewed every 10 s
+  # meanwhile, so testor does not queue the job again while its results are on their way. A
+  # lease already lost stops the sending, as testor would refuse the rest.
+  $script:beatAt = Get-Date
+  $renew = { if (((Get-Date) - $script:beatAt).TotalSeconds -ge 10) { $script:beatAt = Get-Date; $null = Call "/agent/jobs/$($job.id)/heartbeat" @{} } }
   Send-Log $job $state
   $sent = @()
   foreach ($area in "screenshots", "artifacts", "reports") {
     $dir = Join-Path (Join-Path $home_ $area) $state.runId
     if (-not (Test-Path -LiteralPath $dir)) { continue }
     foreach ($file in @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force | Where-Object { -not $_.LinkType })) {
+      & $renew
       $rel = ([IO.Path]::GetRelativePath($dir, $file.FullName) -replace "\\", "/") -split "/" | ForEach-Object { [Uri]::EscapeDataString($_) }
       try {
         $null = Invoke-RestMethod -Method Put -Uri "$base/api/v1/agent/jobs/$($job.id)/files/$area/$($rel -join '/')" `
@@ -289,18 +299,31 @@ function Complete-Run($job, $state, [bool]$cancelled) {
           -SkipCertificateCheck:$skipCert -TimeoutSec 300
         $plain = ([IO.Path]::GetRelativePath($dir, $file.FullName) -replace "\\", "/")
         $sent += @{ name = "$area/$plain"; sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLower() }
-      } catch { Log "$($job.id) $area/$($rel -join '/') not sent: $($_.Exception.Message)" }
+      } catch { Log "$($job.id) $area/$($rel -join '/') not sent: $(Get-Failure $_)" }
     }
   }
+  & $renew
   # Signed by this agent, before the final record: testor checks it against what it received.
   try { $null = Call "/agent/jobs/$($job.id)/attestation" (New-Attestation $job $state $record $sent) "Put" }
-  catch { Log "$($job.id) attestation refused: $($_.Exception.Message)" }
+  catch { Log "$($job.id) attestation refused: $(Get-Failure $_)" }
   $null = Call "/agent/jobs/$($job.id)/run" $record "Put"
   # testor has it all: the copy here is not needed any more.
   Remove-Item -LiteralPath $runFile, (Join-Path (Join-Path $home_ "logs") "$($state.runId).log") -ErrorAction SilentlyContinue
   foreach ($area in "screenshots", "artifacts", "reports", "cancel") {
     Remove-Item -LiteralPath (Join-Path (Join-Path $home_ $area) $state.runId) -Recurse -Force -ErrorAction SilentlyContinue
   }
+}
+
+# A failed request as the log shows it: the HTTP status, then testor's reason from the body
+# (its code and message, or the message alone), so a 409 says which conflict it was.
+function Get-Failure($err) {
+  $reason = if ($err.ErrorDetails.Message) {
+    try {
+      $answer = ConvertFrom-Json -InputObject $err.ErrorDetails.Message -ErrorAction Stop
+      if ($answer.error -is [string]) { $answer.error } elseif ($answer.error.code) { "$($answer.error.code): $($answer.error.message)" }
+    } catch { $null }
+  }
+  if ($reason) { "$($err.Exception.Message) ($reason)" } else { $err.Exception.Message }
 }
 
 function Call([string]$path, $body, [string]$method = "Post") {
@@ -1114,6 +1137,8 @@ function Invoke-Job($job) {
     foreach ($name in $plain.Keys) { [Environment]::SetEnvironmentVariable($name, $plain[$name]) }
     foreach ($name in $secrets.vars.Keys) { [Environment]::SetEnvironmentVariable($name, $secrets.vars[$name]) }
     if ($secrets.vars.Count) { $env:TESTOR_MASK = (@($maskBefore) + @($secrets.vars.Keys) | Where-Object { $_ }) -join "," }
+    # Before the run starts: its record's startedAt is later, which tells it from an earlier attempt's.
+    $attemptAt = (Get-Date).ToUniversalTime()
     try {
       $process = Start-Process pwsh -PassThru -NoNewWindow -RedirectStandardOutput "$out.out" -RedirectStandardError "$out.err" `
         -ArgumentList "-NoProfile", "-NonInteractive", "-EncodedCommand", $encoded
@@ -1129,13 +1154,13 @@ function Invoke-Job($job) {
     try { $null = New-Item -ItemType Directory -Force (Join-Path $home_ "active"); Set-Content -NoNewline -LiteralPath (Join-Path (Join-Path $home_ "active") $job.id) -Value $process.Id } catch { }
 
     $restart = $null
-    $state = @{ runId = $null; sent = [long]0; marks = [long]0; record = $null }
+    $state = @{ runId = $null; sent = [long]0; marks = [long]0; record = $null; since = $attemptAt }
     $beatAt = Get-Date
     # Uploading, the run is sent every second; the lease is renewed every 10 s either way; a
     # watch session asks for its client's changes every second.
     while (-not $process.WaitForExit($(if ($upload -or $job.watch) { 1000 } else { 10000 }))) {
       if ($upload) {
-        try { Sync-Run $job $state } catch { Log "$($job.id) could not send the run yet: $($_.Exception.Message)" }
+        try { Sync-Run $job $state } catch { Log "$($job.id) could not send the run yet: $(Get-Failure $_)" }
       }
       if ($job.watch -and -not $cancelledAt) {
         try {
@@ -1177,7 +1202,7 @@ function Invoke-Job($job) {
           }
         } catch {
           # The lease is gone (expired, or the job ended): another agent may run it now.
-          Log "$($job.id) lost its lease ($($_.Exception.Message)); stopping the run"
+          Log "$($job.id) lost its lease ($(Get-Failure $_)); stopping the run"
           $cancelledAt = (Get-Date).AddSeconds(-60)
           $lost = $true
         }
@@ -1199,7 +1224,7 @@ function Invoke-Job($job) {
     foreach ($kind in "FILES", "NAMES") { $plain.Remove("TESTOR_SELECT_$kind") }
     $plain.Remove("TESTOR_SHARD_FILES")
     if ($upload -and -not $lost) {
-      try { Complete-Run $job $state ($null -ne $cancelledAt -or $null -ne $restart) } catch { Log "$($job.id) could not send the run: $($_.Exception.Message)" }
+      try { Complete-Run $job $state ($null -ne $cancelledAt -or $null -ne $restart) } catch { Log "$($job.id) could not send the run: $(Get-Failure $_)" }
     }
     if ($cancelledAt -or $lost -or $preempted) { break }
     if ($restart) { $passes[$index] = $restart; continue }
@@ -1244,7 +1269,7 @@ function Invoke-Job($job) {
     if ($preempted) { $finish.preempted = $true }
     $done = Call "/agent/jobs/$($job.id)/finish" $finish
     Log "$($job.id) $($done.status) (exit $exitCode)"
-  } catch { Log "$($job.id) ended (exit $exitCode) but could not report it: $($_.Exception.Message)" }
+  } catch { Log "$($job.id) ended (exit $exitCode) but could not report it: $(Get-Failure $_)" }
 }
 
 # A job handed over by a parent agent with slots: run it, and nothing else.
