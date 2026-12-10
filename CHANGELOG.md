@@ -7,6 +7,13 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+### Fixed
+
+- **A `memoryGuard` in `agent.json` is accepted again**: PowerShell 7 reads the file's numbers as
+  `Int64`, and the agent checked for `Int32`, so every job of a command or project with a guard
+  failed with "memoryGuard ... is { warn, stop }". Whole percentages of either size pass now; a
+  guard whose `warn` is above `stop`, or that is not whole percentages, is still refused.
+
 ## 0.22.0 - 2026-12-01
 
 ### Added
