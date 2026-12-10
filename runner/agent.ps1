@@ -370,7 +370,7 @@ function Resolve-Job($job) {
   $asked = Get-Seconds $job.timeout
   if ($asked -gt 0 -and ($timeout -eq 0 -or $asked -lt $timeout)) { $timeout = $asked }
   $guard = if ($entry -is [Collections.IDictionary] -and $entry.memoryGuard) { $entry.memoryGuard } else { $project.memoryGuard }
-  if ($guard -and -not ($guard.warn -is [int] -and $guard.stop -is [int] -and 0 -lt $guard.warn -and $guard.warn -le $guard.stop -and $guard.stop -le 100)) {
+  if ($guard -and -not ((Test-Whole $guard.warn) -and (Test-Whole $guard.stop) -and 0 -lt $guard.warn -and $guard.warn -le $guard.stop -and $guard.stop -le 100)) {
     return @{ error = "memoryGuard of $($job.project) is { warn, stop }: percentages, warn <= stop" }
   }
   $container = $null
@@ -759,10 +759,13 @@ function Save-State($job, $plan, [string]$runDir, [string]$branch) {
   }
 }
 
+# A whole number from agent.json: ConvertFrom-Json gives Int64 (PowerShell 7.x), Int32 elsewhere.
+function Test-Whole($value) { $value -is [int] -or $value -is [long] }
+
 # "45m", "90s", "2h" or a number of seconds: seconds (0 for none), or $null when it is neither.
 function Get-Seconds($value) {
   if ($null -eq $value -or "$value" -eq "") { return 0 }
-  if ($value -is [int] -or $value -is [long]) { return [math]::Max([long]$value, 0) }
+  if (Test-Whole $value) { return [math]::Max([long]$value, 0) }
   if ("$value" -match "^(\d+)(s|m|h)?$") { return [long]$Matches[1] * @{ "" = 1; s = 1; m = 60; h = 3600 }["$($Matches[2])"] }
   $null
 }

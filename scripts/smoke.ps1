@@ -385,7 +385,9 @@ try {
   $jobsDir = New-Item -ItemType Directory -Force (Join-Path $work "jobs-demo")
   $agentConfig = Join-Path $work "agent.json"
   @{ server = $base; home = $testorHome; labels = @("smoke")
-     projects = @{ "jobs-demo" = @{ workspace = "$jobsDir"; commands = @{ hello = "'hello from a job'"; slow = "Start-Sleep 60" } } } } |
+     projects = @{ "jobs-demo" = @{ workspace = "$jobsDir"; commands = @{ hello = "'hello from a job'"; slow = "Start-Sleep 60"
+       guarded = @{ command = "'guarded job'"; memoryGuard = @{ warn = 90; stop = 99 } }
+       misguarded = @{ command = "'never runs'"; memoryGuard = @{ warn = 99; stop = 90 } } } } } } |
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $agentConfig
   $agentScript = Join-Path $repo "runner/agent.ps1"
   function New-Job($kind) {
@@ -413,6 +415,17 @@ try {
   pwsh -NoProfile -File $agentScript -Config $agentConfig -Once -Wait 5 | Out-Null
   $refused = Get-Job $refused.id
   Check "jobs: a task the agent does not list is refused" ($refused.status -eq "failed" -and $refused.error -match "not in this agent") "($($refused | ConvertTo-Json -Compress))"
+
+  # agent.json's numbers reach the agent as Int64 (ConvertFrom-Json): a memory guard is whole
+  # percentages either way, and an inverted one is still refused.
+  $guarded = New-Job "guarded"
+  pwsh -NoProfile -File $agentScript -Config $agentConfig -Once -Wait 5 | Out-Null
+  $guarded = Get-Job $guarded.id
+  Check "jobs: a command's memoryGuard from agent.json is accepted" ($guarded.status -eq "passed" -and -not $guarded.error) "($($guarded | ConvertTo-Json -Compress))"
+  $misguarded = New-Job "misguarded"
+  pwsh -NoProfile -File $agentScript -Config $agentConfig -Once -Wait 5 | Out-Null
+  $misguarded = Get-Job $misguarded.id
+  Check "jobs: a memoryGuard with warn above stop is refused" ($misguarded.status -eq "failed" -and $misguarded.error -match "memoryGuard") "($($misguarded | ConvertTo-Json -Compress))"
 
   # Secrets: resolved by the agent from where agent.json says (env, file, Vault, the clouds'
   # CLIs, SOPS), given to the run's environment, and written as *** in its log.
