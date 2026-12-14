@@ -622,6 +622,12 @@ try {
     Invoke-RestMethod -Method Post -Headers $basic -ContentType "application/json" "$base/api/v1/jobs" `
       -Body (@{ project = "par-demo"; kind = $kind; labels = @("smoke") } | ConvertTo-Json)
   }
+  # A run's time as Invoke-RestMethod gives it (a DateTime, or an ISO 8601 string): UTC, or $null.
+  function ConvertTo-Instant($value) {
+    if ($value -is [DateTime]) { return $value.ToUniversalTime() }
+    if ($value) { return [DateTimeOffset]::Parse("$value", [Globalization.CultureInfo]::InvariantCulture).UtcDateTime }
+    $null
+  }
   # The jobs' runs, once all have ended: each with its start, end and the folder it ran in.
   function Wait-ParRuns($jobs) {
     $deadline = (Get-Date).AddSeconds(90)
@@ -634,7 +640,7 @@ try {
       $run = if ($state.runId) { try { (Invoke-RestMethod -Headers $basic "$base/api/v1/runs/$($state.runId)").run } catch { $null } }
       $log = if ($state.runId) { try { "$(Invoke-RestMethod -Headers $basic "$base/api/v1/runs/$($state.runId)/log")" } catch { "" } }
       @{ status = $state.status; kind = $state.kind; dir = $(if ($log -match "dir=([^\r\n]+)") { $Matches[1].Trim() } else { "" })
-         from = $(if ($run.startedAt) { [DateTimeOffset]::Parse("$($run.startedAt)") }); to = $(if ($run.endedAt) { [DateTimeOffset]::Parse("$($run.endedAt)") }) }
+         from = (ConvertTo-Instant $run.startedAt); to = (ConvertTo-Instant $run.endedAt) }
     }
   }
   function Test-Overlap($a, $b) { $a.from -and $b.from -and $a.to -and $b.to -and $a.from -lt $b.to -and $b.from -lt $a.to }
