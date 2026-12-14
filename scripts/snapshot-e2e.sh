@@ -106,4 +106,11 @@ agent | tee "$WORK/agent2.log"
 grep -q "10000 files, 1 fetched, 1 written, 1 deleted" "$WORK/agent2.log" || { echo "FAIL: the agent should fetch and write one file, and delete one"; exit 1; }
 [ ! -e "$WORK/agent-home/testor/workspaces/snap/src/d99/f99.txt" ] || { echo "FAIL: the deleted file is still in the workspace"; exit 1; }
 run_log "$(echo "$SECOND" | json job)" | grep -q "count=2 first=changed" || { echo "FAIL: the second run did not start from the saved state"; exit 1; }
-echo "ok: 10,000 files sent once; a one-file change uploaded and fetched one content, and the state followed the branch"
+
+# A hash cache cut short by a crash is no cache: the next snapshot rebuilds it and sends nothing new.
+: > "$WORK/repo/.git/testor-snapshot.json"
+THIRD=$(snapshot)
+[ "$(echo "$THIRD" | json files)" = 10000 ] || { echo "FAIL: a snapshot after an empty hash cache"; exit 1; }
+[ "$(echo "$THIRD" | json uploaded)" = 0 ] || { echo "FAIL: an empty hash cache should upload nothing testor holds"; exit 1; }
+[ -s "$WORK/repo/.git/testor-snapshot.json" ] || { echo "FAIL: the hash cache was not rebuilt"; exit 1; }
+echo "ok: 10,000 files sent once; a one-file change uploaded and fetched one content, the state followed the branch, and an empty hash cache was rebuilt"
