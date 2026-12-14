@@ -412,6 +412,10 @@ defmodule Testor.QueueTest do
 
       # An agent that may not take the project puts the message back.
       assert :none = Jobs.lease("restricted", ["mutation"], &(&1 != "big"))
+      # So does one that takes only other kinds now (its exclusive jobs run).
+      assert :none =
+               Jobs.lease("picky", ["mutation"], fn _ -> true end, nil, copies: true, only: [{"big", "lint"}])
+
       assert {:ok, %{"id" => h}} = Jobs.lease("heavy-bot", ["mutation"])
       assert h == heavy["id"]
 

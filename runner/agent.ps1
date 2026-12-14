@@ -39,7 +39,9 @@
 # "reports" are files testor reads (docs/mutation.md); "timeout" ("45m") ends a run that takes
 # longer (a job may ask for less, never more); "memoryGuard": { "warn": 80, "stop": 92 } warns,
 # then ends it, before the kernel's OOM killer takes the agent (docs/heavy-jobs.md);
-# "exclusive": true marks a job nothing else may share an agent with. "preserve" paths survive an isolated
+# "exclusive": true marks a job nothing else may share an agent with; "exclusive": 2 lets up to two
+# jobs of exclusive kinds run together (the smallest number among those running wins), never beside
+# a job that is not exclusive (true is 1). "preserve" paths survive an isolated
 # workspace (copied from <home>/cache/<project> before the run and back after it); a job with
 # "clean": true drops them first. "state" paths (also a project's) are kept by testor per project and
 # branch (docs/snapshots.md): restored before the run, from the branch or else the default branch,
@@ -88,6 +90,14 @@
 # the run finds in that variable (TESTOR_ID_TOKEN_FILE by default; the token is also in
 # TESTOR_ID_TOKEN, masked), keeps it fresh while the run lasts, and sets "env". Cloud SDKs trade it
 # for short-lived credentials; its sub is project:<project>:kind:<kind>.
+#
+# Copies: jobs of one workspace may run at once (on this agent with "slots", or on several); each
+# takes a copy of its own, so two never share a working tree, node_modules or output: the
+# workspace itself, else <workspace>~2, ~3, ... up to "copies" (2; 1 makes them wait for each
+# other). A copy is free once its job ends and the next job reuses it with what it holds; a new
+# one is written from the snapshot (from the local cache) or cloned, so its first job installs
+# dependencies. Only snapshots and clones get copies; a workspace of its own ("workspace", no
+# "repository") is one copy. A job that finds every copy busy waits, its lease kept.
 #
 # Overflow: "standby": true makes this agent take a job only once it has waited
 # execution.standbySeconds (5) or an overloaded agent passed it on (docs/jobs.md).
@@ -154,6 +164,8 @@ $upload = $settings.upload -eq $true
 # An overflow agent: it takes a job once it has waited execution.standbySeconds, or at once when
 # an overloaded agent passed it on (docs/jobs.md, "Overloaded machines").
 $standby = $settings.standby -eq $true
+# Copies of a workspace jobs may run in at once (see "Copies" above): 2 unless agent.json says.
+$copies = if ($settings.copies -is [int] -or $settings.copies -is [long]) { [int][math]::Max(1, [math]::Min([long]$settings.copies, 64)) } else { 2 }
 # Workspaces of <home>/workspaces no job used for cleanup.idleDays (3) go every
 # cleanup.everyHours (24), while no job runs: the next job writes its snapshot, or clones the
 # repository, again. "cleanup": false keeps them.
@@ -373,6 +385,9 @@ function Resolve-Job($job) {
   if ($guard -and -not ((Test-Whole $guard.warn) -and (Test-Whole $guard.stop) -and 0 -lt $guard.warn -and $guard.warn -le $guard.stop -and $guard.stop -le 100)) {
     return @{ error = "memoryGuard of $($job.project) is { warn, stop }: percentages, warn <= stop" }
   }
+  # true is 1; a number lets that many exclusive jobs run together.
+  $exclusive = Get-Exclusive $(if ($entry -is [Collections.IDictionary]) { $entry.exclusive } else { $null })
+  if ($null -eq $exclusive) { return @{ error = "exclusive of $($job.project) $($job.kind) is true, false or how many exclusive jobs may run together (1 or more)" } }
   $container = $null
   if ($execMode -and $execMode.executor -ne "none") {
     # Exec runs in the project's container executor unless the agent says "executor": "none".
@@ -387,7 +402,7 @@ function Resolve-Job($job) {
   @{ command = $command; workspace = $workspace; git = $git; clone = if ($clone) { $repository } else { $null }; isolate = $isolate
      reports = $lists.reports; artifacts = $lists.artifacts; preserve = $lists.preserve; state = $lists.state
      timeout = $timeout; guard = if ($guard) { "$($guard.warn),$($guard.stop)" } else { "" }; limits = $project.limits -eq "auto"
-     container = $container; exclusive = ($entry -is [Collections.IDictionary] -and $entry.exclusive -eq $true)
+     container = $container; exclusive = $exclusive; pool = $snapshot -or [bool]$repository; repository = $repository; copy = 1
      argv = $argv; select = $selectMap; affected = $affectedMap; rerun = $(if ($entry.rerun) { $entry.rerun } else { "native" })
      fullRunOn = @($project.fullRunOn); cache = Get-CacheInputs $job $project $entry $container }
 }
@@ -536,7 +551,7 @@ function State-Name([string]$path) { "$path" -replace "[\\/]", "--" }
 # Writes snapshot $job.snapshot into $workspace: contents from the cache by hash, fetched when
 # missing (eight at a time, each checked against its hash); a file left as the last snapshot
 # wrote it is not touched. What it did: @{ files; fetched; written; deleted }.
-function Sync-Snapshot($job, [string]$workspace) {
+function Sync-Snapshot($job, [string]$workspace, [int]$copy = 1) {
   $auth = @{ Authorization = "Bearer $token" }
   $manifest = Invoke-RestMethod -Uri "$base/api/v1/agent/projects/$($job.project)/snapshots/$($job.snapshot)" -Headers $auth `
     -SkipCertificateCheck:$skipCert -TimeoutSec 120
@@ -545,7 +560,7 @@ function Sync-Snapshot($job, [string]$workspace) {
   $sep = [IO.Path]::DirectorySeparatorChar
   $root = [IO.Path]::GetFullPath($workspace).TrimEnd($sep) + $sep
   # What the last snapshot wrote here (kept beside the cache: the tree may hold any name).
-  $written = Join-Path (Join-Path $home_ "cas") "$($job.project)$(if ($job.workspace) { "@$($job.workspace)" }).written.json"
+  $written = Join-Path (Join-Path $home_ "cas") "$($job.project)$(if ($job.workspace) { "@$($job.workspace)" })$(if ($copy -gt 1) { "~$copy" }).written.json"
   $before = @{}
   if (Test-Path -LiteralPath $written) { try { $before = Get-Content -Raw -LiteralPath $written | ConvertFrom-Json -AsHashtable } catch { } }
   $files = @($manifest.files)
@@ -635,7 +650,7 @@ function Clear-Cas {
 }
 
 # Workspaces unused for cleanup.idleDays, once every cleanup.everyHours (see $cleanup). A job's
-# workspace is marked used when it starts (Invoke-Job); only workspaces a job makes again go: a
+# workspace is marked used when it starts (Invoke-Plan); only workspaces a job makes again go: a
 # project's snapshot or clone in <home>/workspaces, not a workspace of its own nor an unknown one.
 # -Now (the dashboard's "Clean up", asked through /agent/commands): every such workspace, whatever
 # its age, at once, and the answer goes back to testor.
@@ -646,15 +661,19 @@ function Clear-Workspaces([switch]$Now) {
   $old = if ($Now) { [DateTime]::UtcNow } else { [DateTime]::UtcNow.AddDays(-$cleanup.idleDays) }
   $removed = [Collections.Generic.List[string]]::new(); $errors = [Collections.Generic.List[string]]::new(); $freed = 0L
   foreach ($dir in @(if (Test-Path -LiteralPath $root) { Get-ChildItem -LiteralPath $root -Directory })) {
-    $project = $projects[($dir.Name -split "@")[0]]
+    # <project>[@<worktree>][~<copy>]: each copy goes on its own, never while a job holds it.
+    $project = $projects[(($dir.Name -replace "~\d+$", "") -split "@")[0]]
     if (-not $project -or $project.workspace -or -not ($project.snapshots -eq $true -or $project.repository)) { continue }
     if ($dir.LastWriteTimeUtc -ge $old) { continue }
-    $bytes = [long](Get-ChildItem -LiteralPath $dir.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+    $lock = Lock-Workspace $dir.FullName
+    if (-not $lock) { continue }
     try {
+      $bytes = [long](Get-ChildItem -LiteralPath $dir.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
       Remove-Item -LiteralPath $dir.FullName -Recurse -Force
       $removed.Add($dir.Name); $freed += $bytes
       Log "cleanup: removed workspace $($dir.Name), unused since $($dir.LastWriteTimeUtc.ToString('yyyy-MM-dd'))"
     } catch { $errors.Add("$($dir.Name): $($_.Exception.Message)"); Log "cleanup: could not remove $($dir.FullName): $($_.Exception.Message)" }
+    finally { $lock.Dispose() }
   }
   if ($Now) {
     try { $null = Call "/agent/cleanup" @{ removed = $removed.ToArray(); freed = $freed; errors = $errors.ToArray() } } catch { Log "cleanup: testor did not take the answer: $($_.Exception.Message)" }
@@ -761,6 +780,15 @@ function Save-State($job, $plan, [string]$runDir, [string]$branch) {
 
 # A whole number from agent.json: ConvertFrom-Json gives Int64 (PowerShell 7.x), Int32 elsewhere.
 function Test-Whole($value) { $value -is [int] -or $value -is [long] }
+
+# A command's "exclusive": 0 for none (absent, false, 0), 1 for true, else how many exclusive jobs
+# may run together; $null when it is none of these.
+function Get-Exclusive($value) {
+  if ($null -eq $value -or $value -eq $false) { return 0 }
+  if ($value -eq $true -and $value -is [bool]) { return 1 }
+  if ((Test-Whole $value) -and $value -ge 0) { return [int][math]::Min([long]$value, 256) }
+  $null
+}
 
 # "45m", "90s", "2h" or a number of seconds: seconds (0 for none), or $null when it is neither.
 function Get-Seconds($value) {
@@ -915,8 +943,60 @@ if ((Test-Path -LiteralPath $isolatedRoot) -and -not $JobFile) {
   }
 }
 
+# A workspace's lock: held by the job in it, in <home>/locks/workspaces, released by the system
+# however the job's process ends. The open file, or $null when another process holds it.
+function Lock-Workspace([string]$path) {
+  $dir = Join-Path (Join-Path $home_ "locks") "workspaces"
+  $null = New-Item -ItemType Directory -Force $dir
+  $name = ([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($path))) | Select-Object -First 16 | ForEach-Object { $_.ToString("x2") }) -join ""
+  try { [IO.File]::Open((Join-Path $dir "$name.lock"), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+  catch [IO.IOException] { $null }
+}
+
+# The copy of the job's workspace it runs in (see "Copies" above): the first free one of the
+# workspace, <workspace>~2, ... up to $copies, held until the job ends. Every copy busy, it waits,
+# renewing the job's lease. @{ lock; copy; path }, or @{ error } (a cancel, a lost lease).
+function Enter-Workspace($job, $plan) {
+  $max = if ($plan.pool) { $copies } else { 1 }
+  $beatAt = Get-Date
+  $said = $false
+  while ($true) {
+    for ($n = 1; $n -le $max; $n++) {
+      $path = if ($n -eq 1) { $plan.workspace } else { "$($plan.workspace)~$n" }
+      $lock = Lock-Workspace $path
+      if ($lock) { return @{ lock = $lock; copy = $n; path = $path } }
+    }
+    if (-not $said) { Log "$($job.id) waiting: every copy of $($plan.workspace) is busy ($max)"; $said = $true }
+    Start-Sleep -Seconds 1
+    if (((Get-Date) - $beatAt).TotalSeconds -ge 10) {
+      $beatAt = Get-Date
+      try { $beat = Call "/agent/jobs/$($job.id)/heartbeat" @{} } catch { return @{ error = "lost its lease while it waited for a copy of its workspace"; lost = $true } }
+      if ($beat.cancel) { return @{ error = "cancelled while it waited for a copy of its workspace" } }
+    }
+    if (Test-Terminating) { return @{ error = "the agent was stopped while the job waited for a copy of its workspace"; lost = $true } }
+  }
+}
+
 function Invoke-Job($job) {
   $plan = Resolve-Job $job
+  $held = $null
+  if (-not $plan.error) {
+    $held = Enter-Workspace $job $plan
+    if ($held.error) {
+      Log "$($job.id) $($held.error)"
+      if (-not $held.lost) { try { $null = Call "/agent/jobs/$($job.id)/finish" @{ exitCode = 1 } } catch { } }
+      return
+    }
+    if ($held.copy -gt 1) { Log "$($job.id) in copy $($held.copy) of its workspace ($($held.path))" }
+    $plan.workspace = $held.path
+    $plan.copy = $held.copy
+    # A repository's copy is cloned when missing, as seen now that the job holds it.
+    if ($plan.repository -and -not $job.snapshot) { $plan.clone = if (Test-Path -LiteralPath $held.path) { $null } else { $plan.repository } }
+  }
+  try { Invoke-Plan $job $plan } finally { if ($held.lock) { $held.lock.Dispose() } }
+}
+
+function Invoke-Plan($job, $plan) {
   # Used now: Clear-Workspaces goes by the folder's time.
   if ($plan.workspace -and (Test-Path -LiteralPath $plan.workspace)) {
     try { (Get-Item -LiteralPath $plan.workspace).LastWriteTimeUtc = [DateTime]::UtcNow } catch { }
@@ -948,7 +1028,7 @@ function Invoke-Job($job) {
   }
   if ($job.snapshot) {
     try {
-      $synced = Sync-Snapshot $job $plan.workspace
+      $synced = Sync-Snapshot $job $plan.workspace $plan.copy
       Log "$($job.id) snapshot $($job.snapshot): $($synced.files) files, $($synced.fetched) fetched, $($synced.written) written, $($synced.deleted) deleted"
     } catch {
       $null = Call "/agent/jobs/$($job.id)/finish" @{ error = "snapshot $($job.snapshot) could not be written: $($_.Exception.Message)" }
@@ -1147,7 +1227,7 @@ function Invoke-Job($job) {
           if ($change.seq) {
             $seq = [long]$change.seq
             $job.snapshot = $change.snapshot
-            $synced = Sync-Snapshot $job $plan.workspace
+            $synced = Sync-Snapshot $job $plan.workspace $plan.copy
             Log "$($job.id) change $seq`: $($synced.written) written, $($synced.deleted) deleted"
             if ($plan.rerun -eq "restart" -and ($synced.written -or $synced.deleted)) {
               $tests = if ($plan.select) { @(Find-AffectedTests $runDir $synced.paths) } else { @() }
@@ -1214,7 +1294,7 @@ function Invoke-Job($job) {
           -SkipCertificateCheck:$skipCert -TimeoutSec 60
         if ($change.seq) {
           $seq = [long]$change.seq; $job.snapshot = $change.snapshot
-          $synced = Sync-Snapshot $job $plan.workspace
+          $synced = Sync-Snapshot $job $plan.workspace $plan.copy
           $tests = if ($plan.rerun -eq "restart" -and $plan.select) { @(Find-AffectedTests $runDir $synced.paths) } else { @() }
           $passes[$index] = if ($tests.Count) { @{ label = "rerun"; files = $tests; select = @{ affected = $true; files = $tests } } } else { @{ label = "rerun" } }
         }
@@ -1233,9 +1313,12 @@ function Invoke-Job($job) {
       $from = Join-Path $runDir $path
       if (Test-Path -LiteralPath $from) {
         $to = Join-Path $cache $path
-        Remove-Item -LiteralPath $to -Recurse -Force -ErrorAction SilentlyContinue
-        $null = New-Item -ItemType Directory -Force (Split-Path $to)
-        Copy-Item -LiteralPath $from -Destination $to -Recurse -Force
+        # Another job of the project may be copying it too: the run's end is reported either way.
+        try {
+          Remove-Item -LiteralPath $to -Recurse -Force -ErrorAction SilentlyContinue
+          $null = New-Item -ItemType Directory -Force (Split-Path $to)
+          Copy-Item -LiteralPath $from -Destination $to -Recurse -Force
+        } catch { Log "$($job.id) preserve $path not kept: $($_.Exception.Message)" }
       }
     }
     Remove-Isolated $plan.workspace $runDir
@@ -1267,44 +1350,79 @@ if ($upload -and $settings.device -ne $false -and -not $Once -and (Test-Path -Li
   $reporter = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList "-NoProfile", "-NonInteractive", "-File", $deviceScript, "-Config", (Resolve-Path $Config).Path, "-Parent", $PID
   Log "reporting this machine's device stats (pid $($reporter.Id))"
 }
-# Slots: jobs at once, each in a process of its own (an exclusive one alone), capped by the CPUs
-# and memory this agent may use (a slot per CPU and per GB).
+# Slots: jobs at once, each in a process of its own, capped by the CPUs and memory this agent may
+# use (a slot per CPU and per GB). Exclusive jobs run alone, or with other exclusive ones only, as
+# many as the smallest "exclusive" among them.
 $limitsNow = Get-Limits
 $slots = [math]::Max(1, [math]::Min([int]$(if ($settings.slots) { $settings.slots } else { 1 }), [math]::Min($limitsNow.cpus, [math]::Max(1, [int]($limitsNow.memoryMb / 1024)))))
-Log "taking jobs from $base (labels: $($labels -join ', '); projects: $(@($projects.Keys) -join ', '); slots: $slots)"
+Log "taking jobs from $base (labels: $($labels -join ', '); projects: $(@($projects.Keys) -join ', '); slots: $slots; copies: $copies)"
+
+# The commands of agent.json with an "exclusive" above $count: the kinds that may join $count
+# exclusive jobs running, as the lease's "only" (testor 0.23.0 and later; earlier ones ignore it).
+function Get-ExclusiveKinds([int]$count) {
+  foreach ($name in @($projects.Keys)) {
+    $commands = $projects[$name].commands
+    if ($commands -isnot [Collections.IDictionary]) { continue }
+    foreach ($kind in @($commands.Keys)) {
+      $entry = $commands[$kind]
+      if ($entry -is [Collections.IDictionary] -and (Get-Exclusive $entry.exclusive) -gt $count) { @{ project = $name; kind = $kind } }
+    }
+  }
+}
+
+# Whether a job ($exclusive: its plan's) may start beside the slots running now.
+function Test-Fits([int]$exclusive, $running) {
+  $others = @($running | Where-Object { -not $_.process.HasExited })
+  $mine = @($others | Where-Object { $_.exclusive })
+  if (-not $exclusive) { return -not $mine.Count }
+  if ($others.Count -gt $mine.Count) { return $false }
+  $cap = (@($mine | ForEach-Object { $_.exclusive }) + $exclusive | Measure-Object -Minimum).Minimum
+  $others.Count -lt $cap
+}
+
 if ($slots -gt 1) {
+  # Each slot: its process, and its job's "exclusive" (0 for none).
   $children = [Collections.Generic.List[object]]::new()
   while ($true) {
-    foreach ($done in @($children | Where-Object { $_.HasExited })) { $null = $children.Remove($done) }
+    foreach ($done in @($children | Where-Object { $_.process.HasExited })) { $null = $children.Remove($done) }
     if (Test-Terminating) {
       # Each slot's job ends as preempted too: they are told, then waited for.
       # Through sh: its kill is a builtin (slim images have no kill program).
-      if (-not $IsWindows) { foreach ($child in $children) { sh -c "kill -TERM $($child.Id)" 2>$null } }
-      foreach ($child in $children) { $null = $child.WaitForExit(55000) }
+      if (-not $IsWindows) { foreach ($child in $children) { sh -c "kill -TERM $($child.process.Id)" 2>$null } }
+      foreach ($child in $children) { $null = $child.process.WaitForExit(55000) }
       Log "stopped (SIGTERM)"
       exit 0
     }
     if ($children.Count -ge $slots) { Start-Sleep -Milliseconds 500; continue }
+    $exclusives = @($children | Where-Object { $_.exclusive })
+    $lease = @{ labels = $labels; projects = @($projects.Keys); standby = $standby; wait = $(if ($children.Count) { 2 } else { $Wait }); key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = $slots; busy = $children.Count; copies = $copies }
+    if ($exclusives.Count) {
+      # Exclusive jobs run: only an exclusive kind that allows one more may join them, while the
+      # smallest "exclusive" among them allows one more too.
+      $only = @(Get-ExclusiveKinds $exclusives.Count)
+      if (-not $only.Count -or -not (Test-Fits ($exclusives.Count + 1) $children)) { Start-Sleep -Milliseconds 500; continue }
+      $lease.only = $only
+    }
     if (-not $children.Count) { Clear-Workspaces; Invoke-Commands; Update-Token }
     try {
-      $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); standby = $standby; wait = $(if ($children.Count) { 2 } else { $Wait }); key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = $slots; busy = $children.Count }
+      $job = Call "/agent/lease" $lease
     } catch { Log "testor did not answer: $($_.Exception.Message)"; Start-Sleep -Seconds 5; continue }
     if (-not $job) { continue }
     $plan = Resolve-Job $job
-    if ($plan.exclusive) {
-      # Alone on this agent: the others end first, its lease kept meanwhile.
-      while (@($children | Where-Object { -not $_.HasExited }).Count) {
+    $exclusive = [int]$plan.exclusive
+    if (-not (Test-Fits $exclusive $children)) {
+      # It waits for the slots it may not share an agent with to end, its lease kept meanwhile.
+      Log "$($job.id) waiting: $(if ($exclusive) { "exclusive ($exclusive), for the jobs beside it" } else { 'for the exclusive jobs' }) to end"
+      while (-not (Test-Fits $exclusive $children)) {
         Start-Sleep -Seconds 2
         try { $null = Call "/agent/jobs/$($job.id)/heartbeat" @{} } catch { }
       }
-      Invoke-Job $job
-      continue
     }
     $file = Join-Path ([IO.Path]::GetTempPath()) "testor-job-$($job.id).json"
     ConvertTo-Json -InputObject $job -Depth 10 | Set-Content -LiteralPath $file
     $child = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList "-NoProfile", "-NonInteractive", "-File", $PSCommandPath, "-Config", $Config, "-JobFile", $file
     $null = $child.Handle
-    $children.Add($child)
+    $children.Add(@{ process = $child; exclusive = $exclusive })
   }
 }
 do {
@@ -1312,7 +1430,7 @@ do {
   Invoke-Commands
   Update-Token
   try {
-    $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); standby = $standby; wait = $Wait; key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = 1; busy = 0 }
+    $job = Call "/agent/lease" @{ labels = $labels; projects = @($projects.Keys); standby = $standby; wait = $Wait; key = $publicKey; instance = [Environment]::MachineName.ToLower(); slots = 1; busy = 0; copies = $copies }
     if ($job) { Invoke-Job $job }
   } catch {
     Log "testor did not answer: $($_.Exception.Message)"

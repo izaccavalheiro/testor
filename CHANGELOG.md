@@ -7,6 +7,21 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-14
+
+### Added
+
+- **Jobs of one workspace run side by side**: an agent gives each job of a workspace a copy of
+  its own (`<workspace>`, `<workspace>~2`, ...), so two never share a working tree,
+  `node_modules` or output, and a pipeline's e2e no longer waits for its unit tests from the same
+  worktree. A copy is held while its job runs and reused by the next; `"copies"` in `agent.json`
+  caps them per workspace (2). Cleanup treats each copy as a workspace of its own and skips one
+  a job holds. The lease's `copies` says an agent keeps copies; testor still gives an agent that
+  does not (before 0.23.0) no job of a busy workspace.
+- **`"exclusive": 2`**: jobs of exclusive commands may run together, up to that many, never
+  beside a job that is not exclusive (`true` is 1). While they run the agent asks testor only
+  for exclusive commands with room (the lease's `only`).
+
 ### Fixed
 
 - **A `memoryGuard` in `agent.json` is accepted again**: PowerShell 7 reads the file's numbers as

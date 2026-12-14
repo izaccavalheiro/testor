@@ -44,8 +44,12 @@ machine's. At `warn` a line goes to the log; at `stop` the tree is ended and the
 ## Agents sized for the work
 
 - Heavy kinds ask for a label (`"labels": ["mutation"]`) that only agents sized for them have.
-- `"exclusive": true` on a command marks a job nothing may share an agent with (agents take one
-  job at a time today; with several slots this becomes a lock).
+- `"exclusive": true` on a command marks a job nothing may share an agent with: with several
+  slots it waits until the agent's other jobs end, and the agent takes nothing else meanwhile.
+  `"exclusive": 2` (any number) lets that many jobs of exclusive commands run together, never
+  beside one that is not; with several exclusive commands the smallest number among the jobs
+  running wins. While exclusive jobs run, the agent asks testor only for exclusive commands
+  with room left. `true` is `1`.
 - The Helm chart's `agents.profiles`: one Deployment per profile, with its own labels,
   resources (`ephemeral-storage` too), `/dev/shm` (`shmSize`, for browsers), workspace size
   (`workspaceSizeLimit`) and KEDA scaling on its own queue,

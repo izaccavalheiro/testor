@@ -689,7 +689,14 @@ defmodule Testor.Web.ApiV1 do
         if is_list(params["projects"]), do: Enum.filter(params["projects"], &is_binary/1)
 
       # A standby agent (overflow) takes what waited, or what an overloaded agent passed on.
-      opts = [projects: projects, standby: params["standby"] == true]
+      # An agent that gives each job of a workspace a copy of its own ("copies", 0.23.0) may take
+      # one whose workspace is busy; `only` limits it to the exclusive kinds it may add now.
+      opts = [
+        projects: projects,
+        standby: params["standby"] == true,
+        copies: is_integer(params["copies"]) and params["copies"] >= 1,
+        only: only_kinds(params["only"])
+      ]
 
       # Asked to restart: no new job until it has (its running jobs end; it restarts idle).
       lease =
@@ -1225,6 +1232,16 @@ defmodule Testor.Web.ApiV1 do
       end
     end)
   end
+
+  # A lease's `only`: the {project, kind} pairs an agent takes now ([{"project", "kind"}], 256 at
+  # most), or nil for any; entries that are not two strings are dropped.
+  defp only_kinds(only) when is_list(only) do
+    for %{"project" => project, "kind" => kind} <- Enum.take(only, 256),
+        is_binary(project) and is_binary(kind),
+        do: {project, kind}
+  end
+
+  defp only_kinds(_), do: nil
 
   defp wait_for_job(agent, labels, deadline, principal, instance, opts) do
     case Jobs.lease(agent, labels, &Testor.Access.permits?(principal, &1, "agent"), instance, opts) do

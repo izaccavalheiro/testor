@@ -610,6 +610,50 @@ try {
   $cancelled = Get-Job $slowJob.id
   Check "jobs: cancelling a running job ends its run and the job" ($slowRun.Count -eq 1 -and $agentEnded -and $cancelled.status -eq "cancelled") "($($cancelled | ConvertTo-Json -Compress))"
 
+  # Slots: two jobs of one workspace run side by side, each in a copy of its own (the clone, then
+  # <clone>~2); jobs of an "exclusive": 2 kind run two at once, never beside one that is not.
+  $parConfig = Join-Path $work "agent-parallel.json"
+  $where = "'dir=' + (Get-Location).Path; Start-Sleep 6"
+  @{ server = $base; home = $testorHome; labels = @("smoke"); slots = 2; copies = 2
+     projects = @{ "par-demo" = @{ repository = $upstream
+       commands = @{ hold = $where; ex = @{ command = $where; exclusive = 2 }; plain = $where } } } } |
+    ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $parConfig
+  function New-ParJob($kind) {
+    Invoke-RestMethod -Method Post -Headers $basic -ContentType "application/json" "$base/api/v1/jobs" `
+      -Body (@{ project = "par-demo"; kind = $kind; labels = @("smoke") } | ConvertTo-Json)
+  }
+  # The jobs' runs, once all have ended: each with its start, end and the folder it ran in.
+  function Wait-ParRuns($jobs) {
+    $deadline = (Get-Date).AddSeconds(90)
+    do {
+      Start-Sleep -Milliseconds 500
+      $states = @($jobs | ForEach-Object { Get-Job $_.id })
+      $ended = @($states | Where-Object { $_.status -in "passed", "failed", "cancelled" -and $_.runId }).Count -eq $jobs.Count
+    } until ($ended -or (Get-Date) -gt $deadline)
+    foreach ($state in $states) {
+      $run = if ($state.runId) { try { (Invoke-RestMethod -Headers $basic "$base/api/v1/runs/$($state.runId)").run } catch { $null } }
+      $log = if ($state.runId) { try { "$(Invoke-RestMethod -Headers $basic "$base/api/v1/runs/$($state.runId)/log")" } catch { "" } }
+      @{ status = $state.status; kind = $state.kind; dir = $(if ($log -match "dir=([^\r\n]+)") { $Matches[1].Trim() } else { "" })
+         from = $(if ($run.startedAt) { [DateTimeOffset]::Parse("$($run.startedAt)") }); to = $(if ($run.endedAt) { [DateTimeOffset]::Parse("$($run.endedAt)") }) }
+    }
+  }
+  function Test-Overlap($a, $b) { $a.from -and $b.from -and $a.to -and $b.to -and $a.from -lt $b.to -and $b.from -lt $a.to }
+  $parOut = if ($IsWindows) { @{ WindowStyle = "Hidden" } } else { @{ RedirectStandardError = (Join-Path $work "par.err"); RedirectStandardOutput = (Join-Path $work "par.out") } }
+  $parJobs = @((New-ParJob "hold"), (New-ParJob "hold"))
+  $parAgent = Start-Process pwsh -PassThru @parOut -ArgumentList "-NoProfile", "-File", $agentScript, "-Config", $parConfig, "-Wait", "2"
+  try {
+    $held = @(Wait-ParRuns $parJobs)
+    Check "slots: two jobs of one workspace run at once, each in a copy of its own" (
+      @($held | Where-Object status -eq "passed").Count -eq 2 -and (Test-Overlap $held[0] $held[1]) -and $held[0].dir -and $held[1].dir -and
+      $held[0].dir -ne $held[1].dir -and @($held | Where-Object { $_.dir -like "*~2" }).Count -eq 1) "($($held | ConvertTo-Json -Compress))"
+    $exJobs = @((New-ParJob "ex"), (New-ParJob "plain"), (New-ParJob "ex"))
+    $ran = @(Wait-ParRuns $exJobs)
+    $ex = @($ran | Where-Object kind -eq "ex"); $plain = @($ran | Where-Object kind -eq "plain")
+    Check "slots: exclusive 2 runs two exclusive jobs together, and the other one after them" (
+      @($ran | Where-Object status -eq "passed").Count -eq 3 -and (Test-Overlap $ex[0] $ex[1]) -and
+      -not (Test-Overlap $plain[0] $ex[0]) -and -not (Test-Overlap $plain[0] $ex[1])) "($($ran | ConvertTo-Json -Compress))"
+  } finally { Stop-Process -Id $parAgent.Id -Force -ErrorAction SilentlyContinue }
+
   # An agent on "another machine": a home of its own, its runs sent to testor over HTTP. An
   # agent user of its own too: testor pins each agent user's signing key.
   $env:TESTOR_PASSWORD = "smoke-test-password"

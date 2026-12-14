@@ -250,8 +250,9 @@ From the dashboard's **Maintenance** page, **Machines** asks one agent, testor's
 it at its next idle moment (it asks `GET /api/v1/agent/commands` every 30 s) and reports what it
 removed and freed (asked with `POST /api/v1/agents/cleanup`, scope maintain).
 
-Each job's snapshot (or clone) stays in `<home>/workspaces/<project>[@<worktree>]` with its
-dependencies, ready for the next job. An agent deletes the ones no job used for
+Each job's snapshot (or clone) stays in `<home>/workspaces/<project>[@<worktree>][~<copy>]` with
+its dependencies, ready for the next job (`~2` and on: the [copies](handoff.md#slots-and-workspaces)
+jobs of one workspace run in at once, each cleaned up on its own, never while a job holds it). An agent deletes the ones no job used for
 `cleanup.idleDays` (3), once every `cleanup.everyHours` (24, the first time when it starts), while
 no job runs; the next job writes the snapshot, or clones the repository, again. Only a project's
 default workspace goes, never one set with `workspace`. Turn it off with `"cleanup": false`:
@@ -376,8 +377,8 @@ home like the others.
 
 ## Isolation
 
-By default a project's jobs run in its workspace, one at a time, so a run finds what the one
-before it left: build output, caches, and anything a test or a dependency wrote there. With
+By default a project's jobs run in its workspace (jobs of it at once in [copies of
+it](handoff.md#slots-and-workspaces)), so a run finds what the one before it left: build output, caches, and anything a test or a dependency wrote there. With
 `"isolate"` each job gets a workspace of its own, removed when its run ends:
 
 ```json

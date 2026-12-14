@@ -110,6 +110,32 @@ defmodule Testor.JobsTest do
       assert with_gpu == gpu["id"]
     end
 
+    test "an agent that keeps copies of a workspace takes jobs of a busy one; only narrows it" do
+      first = job!("app")
+      second = job!("app", "e2e")
+      third = job!("app", "verify", %{"workspace" => "wt"})
+      fourth = job!("app", "verify", %{"workspace" => "wt"})
+
+      assert {:ok, %{"id" => id}} = Jobs.lease("a1", [])
+      assert id == first["id"]
+      # Without copies, app's workspace is busy: its other workspace's job comes next.
+      assert {:ok, %{"id" => other}} = Jobs.lease("a2", [])
+      assert other == third["id"]
+      assert Jobs.lease("a3", []) == :none
+
+      # With copies, the same workspace's next job, on this agent or another.
+      assert {:ok, %{"id" => next}} = Jobs.lease("a1", [], fn _ -> true end, nil, copies: true)
+      assert next == second["id"]
+
+      # Only the kinds named: none of them queued, then one.
+      assert Jobs.lease("a2", [], fn _ -> true end, nil, copies: true, only: [{"app", "lint"}]) == :none
+
+      assert {:ok, %{"id" => last}} =
+               Jobs.lease("a2", [], fn _ -> true end, nil, copies: true, only: [{"app", "verify"}])
+
+      assert last == fourth["id"]
+    end
+
     test "heartbeats keep a lease, link the run and pass on a cancel; only the holder may" do
       job = job!("linked")
       {:ok, _} = Jobs.lease("a1", [])
@@ -313,6 +339,30 @@ defmodule Testor.JobsTest do
                post_json("/api/v1/agent/jobs/#{id}/finish", %{"exitCode" => 0}, "bot") |> body()
 
       assert %{status: 409} = post_json("/api/v1/agent/jobs/#{id}/finish", %{"exitCode" => 0}, "bot")
+    end
+
+    test "a lease's copies and only: a busy workspace's job, the kinds named" do
+      %{"id" => first} = job!("agent-copies")
+      %{"id" => second} = job!("agent-copies", "verify")
+      lease = &post_json("/api/v1/agent/lease", Map.put(&1, "wait", 0), "bot")
+
+      assert %{"id" => ^first} = lease.(%{}) |> body()
+      # Busy, for an agent that keeps no copies (or says so wrongly).
+      assert %{status: 204} = lease.(%{"copies" => 0})
+      assert %{status: 204} = lease.(%{"copies" => "2"})
+      # Entries of only that are not two strings are dropped; a list left empty takes nothing.
+      assert %{status: 204} = lease.(%{"copies" => 2, "only" => [%{"project" => "agent-copies"}, 5]})
+
+      assert %{status: 204} =
+               lease.(%{"copies" => 2, "only" => [%{"project" => "agent-copies", "kind" => "lint"}]})
+
+      only = [%{"project" => "agent-copies", "kind" => "verify"}]
+      assert %{"id" => ^second} = lease.(%{"copies" => 2, "only" => only}) |> body()
+    end
+
+    test "a lease's only that is not a list takes any job" do
+      %{"id" => id} = job!("agent-only")
+      assert %{"id" => ^id} = post_json("/api/v1/agent/lease", %{"only" => "x", "wait" => 0}, "bot") |> body()
     end
 
     test "with authentication off nobody queues or takes jobs" do

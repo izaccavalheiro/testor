@@ -83,7 +83,7 @@ curl -s -H "authorization: Bearer $TOKEN" "http://my-runner:6767/api/v1/runs/$ID
 | `PUT /api/v1/blobs/sha256:<hex>` | execute | one content, checked against its hash (`snapshots.maxFileMB`) |
 | `GET /api/v1/projects/:p/state/:name?branch=` | read | a state file of the branch, else the default branch's (`X-Testor-State-Branch`) |
 | `POST /api/v1/jobs/:id/cancel` | execute | cancel a queued or running job |
-| `POST /api/v1/agent/lease` | agent | `{labels, wait, instance?, slots?, busy?, projects?}` (`projects`: the ones it runs, for [offloading](jobs.md#overloaded-machines)): the oldest job this agent can take (`200`), or `204` after `wait` seconds (25 at most); `instance` (its host) for the warm hint |
+| `POST /api/v1/agent/lease` | agent | `{labels, wait, instance?, slots?, busy?, projects?, copies?, only?}` (`projects`: the ones it runs, for [offloading](jobs.md#overloaded-machines); `copies`: 1 or more when it gives each job of a workspace [a copy of its own](handoff.md#slots-and-workspaces), so it may take one of a busy workspace; `only`: `[{project, kind}]`, the only ones it takes now): the oldest job this agent can take (`200`), or `204` after `wait` seconds (25 at most); `instance` (its host) for the warm hint |
 | `GET /api/v1/agent/projects/:p/snapshots/:id` | agent | a snapshot's manifest |
 | `GET /api/v1/agent/jobs/:id/changes?after=&wait=` | agent | a watch session's next snapshot (`200`), or `204` |
 | `POST /api/v1/agent/jobs/:id/streams?offset=` | agent | append the run's stream marks (`o`/`e` per line) |

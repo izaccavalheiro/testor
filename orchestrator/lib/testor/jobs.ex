@@ -271,16 +271,21 @@ defmodule Testor.Jobs do
   `instance` tells apart agents that share a user (pods of one chart), for the warm hint.
   Options: `projects`, the ones the agent runs (nil: any), and `standby: true` (an overflow
   agent); with the machine's load (`Testor.Load`) they decide who takes a job (`hold_back?/8`).
+  `copies: true` says the agent gives each job of a workspace a copy of its own, so it may take
+  one whose workspace already has a job in progress (an agent that does not say so takes none);
+  `only`, a list of `{project, kind}`, limits it to those (the exclusive kinds it may add now).
   """
   def lease(agent, labels, allow \\ fn _project -> true end, instance \\ nil, opts \\ []) do
+    take = %{copies: opts[:copies] == true, only: opts[:only]}
+
     case Testor.Queue.config() do
       nil ->
         load = Testor.Load.check(agent, instance)
-        opts = %{projects: opts[:projects], standby: opts[:standby] == true}
+        opts = Map.merge(take, %{projects: opts[:projects], standby: opts[:standby] == true})
         GenServer.call(__MODULE__, {:lease, agent, labels, allow, instance || agent, opts, load})
 
       cfg ->
-        lease_from(cfg, Testor.Queue.queues_for(cfg, labels), agent, labels, allow, 10)
+        lease_from(cfg, Testor.Queue.queues_for(cfg, labels), agent, {labels, take}, allow, 10)
     end
   end
 
@@ -511,18 +516,14 @@ defmodule Testor.Jobs do
     :ets.insert(@warm, {{:projects, who}, opts.projects})
 
     transact(state, :open, fn jobs ->
-      busy =
-        for {_, %{"status" => s, "project" => p} = j} <- jobs,
-            s in @active,
-            into: MapSet.new(),
-            do: {p, j["workspace"]}
+      busy = busy_workspaces(jobs, opts)
 
       candidate =
         jobs
         |> Map.values()
         |> Enum.filter(
           &(&1["status"] == "queued" and not MapSet.member?(busy, {&1["project"], &1["workspace"]}) and
-              allow.(&1["project"]))
+              allow.(&1["project"]) and only?(&1, opts.only))
         )
         |> Enum.filter(&Enum.all?(&1["labels"], fn label -> label in labels end))
         |> Enum.reject(&hold_back?(&1, agent, who, now, over, load, opts, jobs))
@@ -543,18 +544,14 @@ defmodule Testor.Jobs do
   end
 
   # A job a broker's message names: leased when it is still queued and this agent may take it.
-  def handle_call({:lease_id, agent, labels, allow, id, dispatch}, _from, state) do
+  def handle_call({:lease_id, agent, {labels, take}, allow, id, dispatch}, _from, state) do
     transact(state, :open, fn jobs ->
-      busy =
-        for {_, %{"status" => s, "project" => p} = j} <- jobs,
-            s in @active,
-            into: MapSet.new(),
-            do: {p, j["workspace"]}
+      busy = busy_workspaces(jobs, take)
 
       case Map.get(jobs, id) do
         %{"status" => "queued"} = job ->
           if allow.(job["project"]) and Enum.all?(job["labels"], &(&1 in labels)) and
-               not MapSet.member?(busy, {job["project"], job["workspace"]}) do
+               not MapSet.member?(busy, {job["project"], job["workspace"]}) and only?(job, take.only) do
             job = take(job, agent) |> Map.put("dispatch", dispatch)
             {{:ok, job}, [job]}
           else
@@ -869,6 +866,21 @@ defmodule Testor.Jobs do
   #
   # Below those, a standby agent leaves a fresh job to the others, and a job waits a moment for
   # the agent with its project's workspace warm.
+  # The workspaces ({project, worktree}) a job is in progress in, which an agent that keeps no
+  # copies of a workspace may not take another job of: none for one that does (copies: true).
+  defp busy_workspaces(_jobs, %{copies: true}), do: MapSet.new()
+
+  defp busy_workspaces(jobs, _opts) do
+    for {_, %{"status" => s, "project" => p} = j} <- jobs,
+        s in @active,
+        into: MapSet.new(),
+        do: {p, j["workspace"]}
+  end
+
+  # Whether the agent takes this job now: any, or only the {project, kind} pairs it named.
+  defp only?(_job, nil), do: true
+  defp only?(job, only), do: {job["project"], job["kind"]} in only
+
   defp hold_back?(job, agent, who, now, over, load, opts, jobs) do
     cond do
       job["labels"] not in [nil, []] -> false

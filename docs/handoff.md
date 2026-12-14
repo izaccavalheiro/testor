@@ -177,11 +177,22 @@ heartbeats keep the session open (`POST /api/v1/watches/:id/heartbeat`); it ends
 ## Slots and workspaces
 
 An agent with `"slots": n` runs up to n jobs at once, each in a process of its own (capped by
-its CPUs and by its memory, a slot per GB); an `"exclusive"` task waits until it is alone. One
-job per project **and workspace** runs at a time: jobs of one project with different
-`"workspace"` names (`testor run` gives each worktree its own) lease at once, and a snapshot job
-with a workspace is written to `<workspace>@<name>`. The Helm chart's `agents.slots` (or a
-profile's) sets it, and KEDA counts queued jobs per slot.
+its CPUs and by its memory, a slot per GB). An `"exclusive": true` task waits until it is alone;
+`"exclusive": 2` lets two jobs of exclusive tasks run together, never beside one that is not (the
+smallest number among those running wins). A snapshot job with a workspace (`testor run` gives
+each worktree its own) is written to `<workspace>@<name>`.
+
+Jobs of one project and workspace run at once too (since 0.23.0), on one agent or several: each
+takes a **copy** of the workspace of its own, so two never share a working tree, `node_modules`
+or output. The first free one of `<workspace>`, `<workspace>~2`, `<workspace>~3`, ... up to the
+agent's `"copies"` (2; `1` makes them wait for each other); a copy is held until its job ends and
+reused, with what it holds, by the next. A new copy is written from the snapshot (from the local
+cache, so little is fetched) or cloned from the `repository`, so its first job installs its
+dependencies. A workspace set with `"workspace"` and no `repository` or snapshots is one copy. A
+job that finds every copy busy waits on its agent, its lease kept. Agents before 0.23.0 do not
+say they keep copies, and testor still gives them no job of a workspace with one in progress.
+The Helm chart's `agents.slots` (or a profile's) sets the slots, and KEDA counts queued jobs per
+slot.
 
 ## Failure digest
 
