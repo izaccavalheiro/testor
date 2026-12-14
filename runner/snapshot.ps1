@@ -47,7 +47,10 @@ if ($IsWindows) {
 
 $cacheFile = Join-Path $gitDir "testor-snapshot.json"
 $cache = @{}
-if (Test-Path -LiteralPath $cacheFile) { try { $cache = Get-Content -Raw -LiteralPath $cacheFile | ConvertFrom-Json -AsHashtable } catch { } }
+# A cache that is empty or not an object (a write cut short by a crash) is no cache: it is rebuilt.
+if (Test-Path -LiteralPath $cacheFile) {
+  try { $read = Get-Content -Raw -LiteralPath $cacheFile | ConvertFrom-Json -AsHashtable; if ($read -is [hashtable]) { $cache = $read } } catch { }
+}
 $fresh = @{}
 $files = [Collections.Generic.List[object]]::new()
 $paths = @{}
@@ -72,7 +75,9 @@ foreach ($rel in $listed) {
   $files.Add([ordered]@{ path = $rel; sha256 = $sha; mode = $(if ($executable) { "755" } else { "644" }); size = $item.Length })
   $paths[$sha] = $item.FullName
 }
-ConvertTo-Json -InputObject $fresh -Compress | Set-Content -LiteralPath $cacheFile
+# Written beside it, then moved over it, so a crash never leaves a cache cut short.
+ConvertTo-Json -InputObject $fresh -Compress | Set-Content -LiteralPath "$cacheFile.tmp"
+Move-Item -Force -LiteralPath "$cacheFile.tmp" -Destination $cacheFile
 
 $manifest = [ordered]@{ files = $files }
 $branch = (git -C $root rev-parse --abbrev-ref HEAD 2>$null)

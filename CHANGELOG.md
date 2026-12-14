@@ -9,6 +9,11 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ### Fixed
 
+- **A snapshot survives a hash cache cut short**: `testor-snapshot.json` in the git folder, left
+  empty by a crash or a reboot during its write, made every later snapshot of that tree fail with
+  "Cannot index into a null array". An empty or malformed cache is now rebuilt, and the cache is
+  written beside itself and moved into place, so a crash leaves the old one whole.
+
 - **A `memoryGuard` in `agent.json` is accepted again**: PowerShell 7 reads the file's numbers as
   `Int64`, and the agent checked for `Int32`, so every job of a command or project with a guard
   failed with "memoryGuard ... is { warn, stop }". Whole percentages of either size pass now; a
