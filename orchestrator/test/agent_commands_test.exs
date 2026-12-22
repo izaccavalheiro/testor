@@ -228,6 +228,47 @@ defmodule Testor.AgentCommandsTest do
     refute AgentCommands.draining?("mac-agent")
   end
 
+  test "restart: a draining agent's load stays current on the Queue" do
+    config = Path.join(Config.data_dir(), "config.json")
+
+    execution = %{"enabled" => true, "warmSeconds" => 0, "overload" => %{"cpu" => 85, "seconds" => 60}}
+    File.write!(config, JSON.encode!(%{"execution" => execution}))
+
+    on_exit(fn ->
+      File.rm(config)
+      Testor.Nodes.reset()
+    end)
+
+    Testor.Nodes.reset()
+
+    report = fn cpu ->
+      at = DateTime.utc_now() |> DateTime.to_iso8601()
+
+      Testor.Nodes.report("win-agent", %{
+        "static" => %{"memory" => %{"total" => 100}},
+        "sample" => %{"at" => at, "cpu" => cpu, "memory" => %{"available" => 90}}
+      })
+    end
+
+    lease = fn -> call(:post, "/api/v1/agent/lease", %{"instance" => "box", "wait" => 0}, "win-agent") end
+    load = fn -> Enum.find(Jobs.queue()["agents"], &(&1["name"] == "box")) end
+
+    # Busy, it takes a job (no one else is idle) and is asked to restart: it drains.
+    assert commands("win-agent", "w1") == %{}
+    report.(97)
+    {:ok, _} = Jobs.enqueue(%{"project" => "app", "kind" => "test"}, "root")
+    assert %{status: 200} = lease.()
+    assert %{"overloaded" => true, "load" => %{"cpu" => 97.0}} = load.()
+    assert %{status: 202} = call(:post, "/api/v1/agents/restart", %{"agent" => "win-agent"}, "root")
+
+    # Its machine goes quiet while it drains: each ask, which leases nothing, notes the load anew
+    # (it kept the 97% of its last lease until it restarted, 2026-12-22).
+    Testor.Nodes.reset()
+    report.(5)
+    assert %{status: 204} = lease.()
+    assert %{"overloaded" => false, "load" => %{"cpu" => 5.0}} = load.()
+  end
+
   test "restart: asking is for admins and names an agent" do
     assert %{status: 403} = call(:post, "/api/v1/agents/restart", %{"all" => true}, "ada")
     assert %{status: 403} = call(:post, "/api/v1/agents/restart", %{"all" => true}, "mac-agent")

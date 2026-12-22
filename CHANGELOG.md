@@ -9,6 +9,11 @@ for what a version number promises. Sections use **Breaking**, **Added**, **Chan
 
 ### Fixed
 
+- **The Queue no longer shows an agent overloaded long after its machine went quiet**: testor
+  noted a machine's load only when its agent leased, and an agent asked to restart asks without
+  leasing until its jobs end, so its last reading stayed on the Queue, and kept other agents from
+  passing it work, for as long as it drained (72.5% CPU for 53 minutes, seen 2026-12-22). A
+  draining agent's ask notes its load too, and a load noted more than a minute ago counts as none.
 - **A `memoryGuard` in `agent.json` is accepted again**: PowerShell 7 reads the file's numbers as
   `Int64`, and the agent checked for `Int32`, so every job of a command or project with a guard
   failed with "memoryGuard ... is { warn, stop }". Whole percentages of either size pass now; a
