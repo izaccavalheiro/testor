@@ -695,6 +695,8 @@ defmodule Testor.Web.ApiV1 do
       lease =
         if Testor.AgentCommands.draining?(agent) do
           Jobs.draining(instance || agent)
+          # Its load as of now, as a lease would note it: the Queue and the other agents' choices read it.
+          Jobs.note_load(instance || agent, Testor.Load.check(agent, instance))
           Process.sleep(max(deadline - System.monotonic_time(:millisecond), 0))
           :none
         else

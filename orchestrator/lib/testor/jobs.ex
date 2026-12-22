@@ -408,6 +408,32 @@ defmodule Testor.Jobs do
   def draining(who), do: :ets.delete(@warm, {:seen, who})
 
   @doc """
+  The load of `who`'s machine as `Testor.Load.check/2` read it (`{over, load}`), noted with the
+  time. A lease notes it; so does an agent waiting to restart, which asks without leasing: noted
+  at the lease alone, its last reading stayed on the Queue, overloaded, for as long as it drained
+  (seen 2026-12-22: 72.5% CPU for 53 minutes, while the machine had long gone quiet).
+  """
+  def note_load(who, {over, load}),
+    do: :ets.insert(@warm, {{:load, who}, over, load, System.os_time(:second)})
+
+  # How long a noted load counts: the agents an answer lists are those seen in the last minute,
+  # and the load itself is a minute's average (`Testor.Load`). An older one is no one's load now.
+  @load_fresh 60
+
+  # `who`'s noted load if it is recent: `{over, load}`, else `{false, nil}`, as for an agent never
+  # judged. An agent that stopped asking is not kept overloaded by its last reading.
+  defp load_of(who) do
+    now = System.os_time(:second)
+
+    case :ets.lookup(@warm, {:load, who}) do
+      [{_, over, load, at}] when now - at <= @load_fresh -> {over, load}
+      _ -> {false, nil}
+    end
+  end
+
+  defp overloaded?(who), do: elem(load_of(who), 0)
+
+  @doc """
   The agents seen in the last minute (per label), their slots and free ones, the queued jobs
   (per label), and the wait estimated from the last leases (the median, in seconds).
   """
@@ -507,7 +533,7 @@ defmodule Testor.Jobs do
   def handle_call({:lease, agent, labels, allow, who, opts, {over, load}}, _from, state) do
     now = System.monotonic_time(:millisecond)
     :ets.insert(@warm, {{:seen, who}, now, labels})
-    :ets.insert(@warm, {{:load, who}, over, load})
+    note_load(who, {over, load})
     :ets.insert(@warm, {{:projects, who}, opts.projects})
 
     transact(state, :open, fn jobs ->
@@ -848,7 +874,7 @@ defmodule Testor.Jobs do
     other? =
       Enum.any?(:ets.match_object(@warm, {{:seen, :_}, :_, :_}), fn {{:seen, other}, seen, labels} ->
         other != who and now - seen < 5_000 and Enum.all?(job["labels"], &(&1 in labels)) and
-          not match?([{_, true, _}], :ets.lookup(@warm, {:load, other})) and
+          not overloaded?(other) and
           case :ets.lookup(@warm, {:projects, other}) do
             [{_, projects}] when is_list(projects) -> job["project"] in projects
             _ -> true
@@ -910,7 +936,7 @@ defmodule Testor.Jobs do
     for {{:agent, other}, at, _labels, _slots, _busy} <- :ets.tab2list(@warm),
         other != who and now_s - at <= 60,
         agent_user(other) not in draining,
-        not match?([{_, true, _}], :ets.lookup(@warm, {:load, other})),
+        not overloaded?(other),
         takes_project?(other, job["project"]),
         user = agent_user(other),
         est = Testor.Speed.estimate(job["project"], job["kind"], user),
@@ -953,11 +979,7 @@ defmodule Testor.Jobs do
 
     agents =
       for {{:agent, who}, at, labels, slots, busy} <- :ets.tab2list(@warm), now - at <= 60 do
-        {over, load} =
-          case :ets.lookup(@warm, {:load, who}) do
-            [{_, over, load}] -> {over, load}
-            [] -> {false, nil}
-          end
+        {over, load} = load_of(who)
 
         %{
           "name" => who,

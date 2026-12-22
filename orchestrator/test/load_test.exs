@@ -174,6 +174,32 @@ defmodule Testor.LoadTest do
       assert %{"name" => "quiet", "overloaded" => false, "load" => nil} = quiet
     end
 
+    test "a load noted over a minute ago is no one's load: the Queue and the others' choices drop it" do
+      busy("busy", 97)
+      Jobs.seen("busy", [], 1, 0)
+      assert Jobs.lease("busy", [], any()) == :none
+      assert %{"agents" => [%{"name" => "busy", "overloaded" => true}]} = Jobs.queue()
+
+      # Its last reading, two minutes old: the agent asked no more, or asked without leasing.
+      age = fn who ->
+        [{key, over, load, at}] = :ets.lookup(:testor_jobs_warm, {:load, who})
+        :ets.insert(:testor_jobs_warm, {key, over, load, at - 120})
+      end
+
+      age.("busy")
+      assert %{"agents" => [%{"name" => "busy", "overloaded" => false, "load" => nil}]} = Jobs.queue()
+
+      # An idle agent whose overloaded reading is stale is a way out for a busy one.
+      assert Jobs.lease("idle", [], any(), nil, projects: ["app"]) == :none
+      :ets.insert(:testor_jobs_warm, {{:load, "idle"}, true, %{"cpu" => 99.0}, System.os_time(:second)})
+      age.("idle")
+      %{"id" => id} = job()
+      assert Jobs.lease("busy", [], any(), nil, projects: ["app"]) == :none
+
+      assert {:ok, %{"id" => ^id, "agent" => "idle", "offloadedFrom" => %{"agent" => "busy"}}} =
+               Jobs.lease("idle", [], any(), nil, projects: ["app"])
+    end
+
     test "the dashboard and the API serve the queue" do
       job()
       opts = Testor.Web.Router.init([])
