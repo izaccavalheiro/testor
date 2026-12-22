@@ -251,7 +251,7 @@ defmodule Testor.AgentCommandsTest do
     end
 
     lease = fn -> call(:post, "/api/v1/agent/lease", %{"instance" => "box", "wait" => 0}, "win-agent") end
-    load = fn -> Enum.find(Jobs.queue()["agents"], &(&1["name"] == "box")) end
+    load = fn -> Enum.find(Jobs.queue()["agents"], &(&1["name"] == "win-agent/box")) end
 
     # Busy, it takes a job (no one else is idle) and is asked to restart: it drains.
     assert commands("win-agent", "w1") == %{}
