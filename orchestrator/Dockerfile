@@ -9,7 +9,7 @@
 # before exposing it (examples/compose/README.md). Base images are pinned by digest; Dependabot
 # proposes updates.
 
-FROM elixir:1.20.5-otp-29-slim@sha256:8c1b56cfb8b3cacee2662e29dc650a8d7f7755972ef79c9277fc3f50c5411fd7 AS build
+FROM elixir:1.20-otp-27-slim@sha256:9481a86ac0cc102c26863bb5be501d7fae197724e41df3ecd52678fd01eae198 AS build
 ENV MIX_ENV=prod LANG=C.UTF-8
 WORKDIR /src
 # The slim image has no CA certificates: Hex is fetched over TLS.
